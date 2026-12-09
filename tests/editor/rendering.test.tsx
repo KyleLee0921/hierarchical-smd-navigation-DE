@@ -12,11 +12,11 @@ const noop = () => {};
 const handlers: CanvasHandlers = {
   onBackgroundPointerDown: noop,
   onBackgroundContextMenu: noop,
-  onRegionContextMenu: noop,
   onNodePointerDown: noop,
   onNodeContextMenu: noop,
   onEdgePointerDown: noop,
   onEdgeDoubleClick: noop,
+  onEdgeLabelPointerDown: noop,
   onWaypointPointerDown: noop,
   onWaypointContextMenu: noop,
 };
@@ -40,15 +40,24 @@ describe('DiagramCanvas', () => {
     const html = draw(sampleDoc());
     expect(html).toContain('stroke-dasharray="6 4"');
     expect(html).toContain('data-node-id="load"');
-    expect(html).toContain('marker-end="url(#arrow)"');
+    expect(html).toContain('marker-end="url(#arrow-normal-1.000)"');
     expect(html).not.toContain('<circle');
   });
 
-  it('draws a collapsed region as a circle and hides its contents', () => {
+  it('draws a collapsed region with a thick state-sized border and hides its contents', () => {
     const html = draw(collapsedDoc());
-    expect(html).toContain('<circle');
+    expect(html).toContain('class="submachine-proxy"');
+    expect(html).toContain('stroke-width="3"');
     expect(html).not.toContain('data-node-id="load"');
     expect(html).not.toContain('stroke-dasharray');
+  });
+
+  it('scales compact labels, boundaries and arrowheads with their recursive geometry', () => {
+    const compact = backend.setRegionDisplayMode(sampleDoc(), 'work', 'compact');
+    compact.edges.find((edge) => edge.id === 'inner')!.label = 'internal';
+    const html = draw(compact);
+    expect(html).toMatch(/font-size="3\.64/);
+    expect(html).toContain('markerWidth="2.8000000000000003"');
   });
 
   it('offers bend handles for a selected edge, but not for a redirected one', () => {

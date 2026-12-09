@@ -1,17 +1,17 @@
 /** SVG rendering of a VisibleGraph. Stateless: all behaviour comes in through `handlers`. */
 import type { MouseEvent, PointerEvent, Ref } from 'react';
 import type { Point, VisibleEdge, VisibleGraph, VisibleNode, VisibleRegion } from '../types/graph';
-import { boxCenter, drawEdges, polylinePath, type Viewport } from './geometry';
+import { boxCenter, drawEdges, polylineMidpoint, polylinePath, type Viewport } from './geometry';
 import type { Mode, Selection } from './useDiagramInteraction';
 
 export interface CanvasHandlers {
   onBackgroundPointerDown(event: PointerEvent): void;
   onBackgroundContextMenu(event: MouseEvent): void;
-  onRegionContextMenu(event: MouseEvent, regionId: string): void;
   onNodePointerDown(event: PointerEvent, node: VisibleNode): void;
   onNodeContextMenu(event: MouseEvent, node: VisibleNode): void;
   onEdgePointerDown(event: PointerEvent, edge: VisibleEdge): void;
   onEdgeDoubleClick(event: MouseEvent, edge: VisibleEdge): void;
+  onEdgeLabelPointerDown(event: PointerEvent, edge: VisibleEdge, position: Point): void;
   onWaypointPointerDown(event: PointerEvent, edge: VisibleEdge, waypoints: Point[], index: number): void;
   onWaypointContextMenu(event: MouseEvent, edge: VisibleEdge, index: number): void;
 }
@@ -39,19 +39,19 @@ function outermostFirst(regions: VisibleRegion[]): VisibleRegion[] {
   return [...regions].sort((a, b) => depth(a) - depth(b));
 }
 
-function ArrowHead({ id }: { id: string }) {
+function ArrowHead({ id, size, selected }: { id: string; size: number; selected: boolean }) {
   return (
     <marker
       id={id}
       viewBox="0 0 10 10"
       refX="10"
       refY="5"
-      markerWidth="10"
-      markerHeight="10"
+      markerWidth={size}
+      markerHeight={size}
       markerUnits="userSpaceOnUse"
       orient="auto"
     >
-      <path d="M0 0 L10 5 L0 10 Z" />
+      <path d="M0 0 L10 5 L0 10 Z" fill={selected ? '#2563eb' : '#6b7280'} />
     </marker>
   );
 }
@@ -66,6 +66,13 @@ export function DiagramCanvas({
   svgRef,
 }: DiagramCanvasProps) {
   const edges = drawEdges(graph);
+  const markerDefinitions = new Map<string, { id: string; size: number; selected: boolean }>();
+  for (const { edge } of edges) {
+    const selected = edge.id === (selection?.type === 'edge' ? selection.id : null);
+    const scale = edge.coordinateTransform?.scale ?? 1;
+    const key = `${selected ? 'selected' : 'normal'}-${scale.toFixed(3)}`;
+    if (!markerDefinitions.has(key)) markerDefinitions.set(key, { id: `arrow-${key}`, size: 10 * scale, selected });
+  }
   const selectedEdge = selection?.type === 'edge' ? edges.find((item) => item.edge.id === selection.id) : undefined;
   const showHandles = mode === 'select' && selectedEdge && !selectedEdge.edge.isRedirected;
 
@@ -73,50 +80,79 @@ export function DiagramCanvas({
     <svg
       ref={svgRef}
       className={`diagram-canvas mode-${mode}`}
+      tabIndex={0}
       onPointerDown={handlers.onBackgroundPointerDown}
       onContextMenu={handlers.onBackgroundContextMenu}
     >
       <defs>
-        <ArrowHead id="arrow" />
-        <ArrowHead id="arrow-selected" />
+        {[...markerDefinitions.values()].map((marker) => <ArrowHead key={marker.id} {...marker} />)}
       </defs>
       <g transform={`translate(${viewport.x} ${viewport.y}) scale(${viewport.scale})`}>
         {outermostFirst(graph.regions).map((region) => (
           <g
             key={region.id}
-            className="region"
+            className={classes('region', region.displayMode, region.displayMode === 'faded' && 'faded', region.displayMode === 'hidden' && 'hidden')}
             data-region-id={region.id}
-            onContextMenu={(event) => handlers.onRegionContextMenu(event, region.id)}
+            style={{ opacity: region.opacity ?? 1 }}
           >
-            <rect
-              x={region.x}
-              y={region.y}
-              width={region.width}
-              height={region.height}
-              rx={10}
-              strokeDasharray="6 4"
-            />
-            <text x={region.x + 10} y={region.y + 18}>
-              {region.label ?? region.id}
-            </text>
+            {region.displayMode !== 'compact' && (
+              <>
+                {(() => {
+                  const scale = region.coordinateTransform?.scale ?? 1;
+                  return <>
+                <rect
+                  x={region.x}
+                  y={region.y}
+                  width={region.width}
+                  height={region.height}
+                  rx={10 * scale}
+                  strokeWidth={1.5 * scale}
+                  strokeDasharray={region.displayMode === 'hidden' || region.displayMode === 'faded' ? undefined : `${6 * scale} ${4 * scale}`}
+                  className="region-boundary"
+                />
+                <text x={region.x + 10 * scale} y={region.y + 18 * scale} fontSize={13 * scale}>
+                  {region.label ?? region.id}
+                </text>
+                  </>;
+                })()}
+              </>
+            )}
           </g>
         ))}
 
         {edges.map(({ edge, points }) => {
           const selected = edge.id === selectedEdge?.edge.id;
           const path = polylinePath(points);
+          const transformScale = edge.coordinateTransform?.scale ?? 1;
+          const markerKey = `${selected ? 'selected' : 'normal'}-${transformScale.toFixed(3)}`;
           return (
             <g
               key={edge.id}
-              className={classes('edge', selected && 'selected', edge.isRedirected && 'redirected')}
+              className={classes('edge', selected && 'selected', edge.isRedirected && 'redirected', edge.isPeripheral && 'peripheral')}
+              style={{ opacity: edge.opacity ?? 1 }}
               data-edge-id={edge.id}
               onPointerDown={(event) => handlers.onEdgePointerDown(event, edge)}
               onDoubleClick={(event) => handlers.onEdgeDoubleClick(event, edge)}
             >
               <title>{`${edge.originalSource} → ${edge.originalTarget}${edge.label ? `：${edge.label}` : ''}`}</title>
-              <path className="edge-line" d={path} markerEnd={`url(#${selected ? 'arrow-selected' : 'arrow'})`} />
+              <path className="edge-line" d={path} strokeWidth={(selected ? 2.5 : 1.5) * transformScale} markerEnd={`url(#arrow-${markerKey})`} />
               {/* Wide invisible stroke so thin lines are easy to hit at any zoom. */}
               <path className="edge-hit" d={path} strokeWidth={14 / viewport.scale} />
+              {edge.label && (() => {
+                const labelPosition = edge.labelPosition ?? polylineMidpoint(points);
+                return (
+                  <text
+                    className="edge-label"
+                    x={labelPosition.x}
+                    y={labelPosition.y - 6 * transformScale}
+                    fontSize={12 * transformScale}
+                    strokeWidth={4 * transformScale}
+                    onPointerDown={(event) => handlers.onEdgeLabelPointerDown(event, edge, labelPosition)}
+                  >
+                    {edge.label}
+                  </text>
+                );
+              })()}
             </g>
           );
         })}
@@ -129,30 +165,31 @@ export function DiagramCanvas({
               key={node.id}
               className={classes(
                 'node',
-                node.kind === 'state' ? 'state' : 'collapsed',
+                node.kind === 'state' ? 'state' : node.kind,
                 node.isUserCreated && 'user-created',
                 selection?.type === 'node' && selection.id === node.id && 'selected',
                 pendingSource === node.id && 'pending',
               )}
+              style={{ opacity: node.opacity ?? 1 }}
               data-node-id={node.id}
               onPointerDown={(event) => handlers.onNodePointerDown(event, node)}
               onContextMenu={(event) => handlers.onNodeContextMenu(event, node)}
             >
               <title>{`${label} (${Math.round(node.x)}, ${Math.round(node.y)})`}</title>
-              {node.kind === 'collapsed-region' ? (
+              {node.kind === 'boundary-proxy' ? null : node.kind === 'collapsed-region' || node.kind === 'compact-region' ? (
                 <>
-                  <circle cx={center.x} cy={center.y} r={node.radius ?? node.width / 2} />
-                  <text className="expand-icon" x={center.x} y={center.y - 12}>
+                  <rect className="submachine-proxy" x={node.x} y={node.y} width={node.width} height={node.height} rx={8 * (node.coordinateTransform?.scale ?? 1)} strokeWidth={3 * (node.coordinateTransform?.scale ?? 1)} />
+                  <text className="expand-icon" x={center.x - node.width / 2 + 12 * (node.coordinateTransform?.scale ?? 1)} y={center.y - 12 * (node.coordinateTransform?.scale ?? 1)} fontSize={16 * (node.coordinateTransform?.scale ?? 1)}>
                     ⊕
                   </text>
-                  <text x={center.x} y={center.y + 8}>
+                  <text x={center.x} y={center.y + 5 * (node.coordinateTransform?.scale ?? 1)} fontSize={13 * (node.coordinateTransform?.scale ?? 1)}>
                     {label}
                   </text>
                 </>
               ) : (
                 <>
-                  <rect x={node.x} y={node.y} width={node.width} height={node.height} rx={8} />
-                  <text x={center.x} y={center.y}>
+                  <rect className={node.kind === 'external-placeholder' ? 'placeholder-box' : undefined} x={node.x} y={node.y} width={node.width} height={node.height} rx={8 * (node.coordinateTransform?.scale ?? 1)} strokeWidth={(selection?.type === 'node' && selection.id === node.id || pendingSource === node.id ? 3 : 1.5) * (node.coordinateTransform?.scale ?? 1)} />
+                  <text x={center.x} y={center.y} fontSize={13 * (node.coordinateTransform?.scale ?? 1)}>
                     {label}
                   </text>
                 </>

@@ -5,20 +5,20 @@ import {
   drawEdges,
   fitViewport,
   nearestSegmentIndex,
+  nearestRegionBoundary,
   screenToWorld,
   zoomAt,
 } from '../../src/editor/geometry';
 import type { VisibleNode } from '../../src/types/graph';
 
 const box: VisibleNode = { id: 'n', kind: 'state', x: 0, y: 0, width: 100, height: 40, regionId: null };
-const circle: VisibleNode = {
+const proxy: VisibleNode = {
   id: 'r',
   kind: 'collapsed-region',
   x: 0,
   y: 0,
-  width: 72,
-  height: 72,
-  radius: 36,
+  width: 120,
+  height: 50,
   regionId: null,
 };
 
@@ -30,8 +30,8 @@ describe('clipToOutline', () => {
     expect(below.y).toBeCloseTo(40);
   });
 
-  it('stops at the rim of a collapsed-region circle', () => {
-    expect(clipToOutline(circle, { x: 200, y: 36 })).toEqual({ x: 72, y: 36 });
+  it('stops at the rectangular outline of a collapsed state-sized proxy', () => {
+    expect(clipToOutline(proxy, { x: 200, y: 25 })).toEqual({ x: 120, y: 25 });
   });
 });
 
@@ -87,6 +87,16 @@ describe('viewport', () => {
     expect(zoomAt(view, { x: 500, y: 300 }, 0.5).scale).toBe(view.scale);
     // Zooming in smoothly increases scale
     expect(zoomAt(view, { x: 500, y: 300 }, 2).scale).toBeGreaterThan(view.scale);
+  });
+});
+
+describe('region boundary hit testing', () => {
+  const region = (id: string, x: number, y: number, width: number, height: number) => ({ id, parentId: null, x, y, width, height });
+  it('chooses the closest eligible nested boundary and respects the supplied world tolerance', () => {
+    const outer = region('outer', 0, 0, 200, 200);
+    const inner = region('inner', 20, 20, 160, 160);
+    expect(nearestRegionBoundary([outer, inner], { x: 21, y: 100 }, 4)?.id).toBe('inner');
+    expect(nearestRegionBoundary([outer, inner], { x: 21, y: 100 }, 0.5)).toBeNull();
   });
 });
 

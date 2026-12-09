@@ -4,6 +4,7 @@
  */
 import type { ExternalGraphInput, LayoutComparison, StateMachineDocument } from '../types/graph';
 import { backend } from './backend';
+import { captureLocalLayouts } from '../model/graphModel';
 
 export interface OpenedDocument {
   doc: StateMachineDocument;
@@ -16,7 +17,7 @@ export interface OpenedDocument {
 /** Runs the layout engine: only for new external input or an explicit Auto Layout. */
 export function runAutoLayout(doc: StateMachineDocument): OpenedDocument {
   const baseline = backend.computeBaselineLayout(doc).document;
-  const optimized = backend.computeLayout(doc).document;
+  const optimized = captureLocalLayouts(backend.computeLayout(doc).document);
   return { doc: optimized, comparison: backend.compareLayouts(baseline, optimized) };
 }
 

@@ -508,7 +508,7 @@ function nodesOverlap(a: VisibleNode, b: VisibleNode): boolean {
  * Evaluates the VisibleGraph projection so both expanded and collapsed views are supported.
  *
  * Note on `nodeOverlaps`: intentionally counts overlaps between visible node entities
- * (`StateNode` boxes and collapsed region circular proxies), excluding expanded dotted
+ * (`StateNode` boxes and collapsed region proxies), excluding expanded dotted
  * region container frames (which naturally enclose their descendant nodes).
  */
 export function evaluateLayout(doc: StateMachineDocument): LayoutMetrics {

@@ -145,6 +145,17 @@ button:disabled {
   stroke-width: 1.5;
 }
 
+.region .region-boundary {
+  vector-effect: non-scaling-stroke;
+}
+
+.region.faded .region-boundary,
+.region.hidden .region-boundary {
+  fill: rgba(107, 114, 128, 0.04);
+  stroke: #6b7280;
+  stroke-dasharray: none;
+}
+
 .region text {
   fill: #4338ca;
   font-size: 13px;
@@ -162,9 +173,22 @@ button:disabled {
   stroke-width: 1.5;
 }
 
-.node.collapsed circle {
+.node.collapsed-region .submachine-proxy,
+.node.compact-region .submachine-proxy {
   fill: #eef2ff;
   stroke: #4338ca;
+  stroke-width: 3;
+}
+
+.node.compact-region .submachine-proxy {
+  fill: #f5f3ff;
+  stroke-dasharray: 3 2;
+}
+
+.node.external-placeholder rect {
+  fill: #f3f4f6;
+  stroke: #9ca3af;
+  stroke-dasharray: 4 3;
 }
 
 .node.user-created rect {
@@ -204,6 +228,18 @@ button:disabled {
 .edge-hit {
   fill: none;
   stroke: transparent;
+}
+
+.edge-label {
+  fill: #4b5563;
+  font-size: 12px;
+  text-anchor: middle;
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  cursor: move;
+  user-select: none;
 }
 
 .edge.redirected .edge-line {

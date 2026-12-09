@@ -1,5 +1,5 @@
 /** Pure drawing geometry: no React, no document mutation. */
-import type { Point, VisibleEdge, VisibleGraph, VisibleNode } from '../types/graph';
+import type { Point, VisibleEdge, VisibleGraph, VisibleNode, VisibleRegion } from '../types/graph';
 
 /** screen = world * scale + (x, y) */
 export interface Viewport {
@@ -28,9 +28,7 @@ const MIN_FIT_SCALE = 0.02;
 const MAX_SCALE = 4;
 const SELF_LOOP_HEIGHT = 36;
 
-// (x, y) is the top-left corner for states and regions, and for a collapsed
-// circle the top-left of its bounding box. The shared types do not say so;
-// Member A's model uses this convention.
+// (x, y) is the top-left corner for state and region bounding boxes.
 export function boxCenter(box: Box): Point {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
@@ -75,10 +73,7 @@ export function clipToOutline(node: VisibleNode, toward: Point): Point {
   const dx = toward.x - center.x;
   const dy = toward.y - center.y;
   if (dx === 0 && dy === 0) return center;
-  const ratio =
-    node.kind === 'collapsed-region'
-      ? (node.radius ?? node.width / 2) / Math.hypot(dx, dy)
-      : Math.min(node.width / 2 / Math.abs(dx), node.height / 2 / Math.abs(dy));
+  const ratio = Math.min(node.width / 2 / Math.abs(dx), node.height / 2 / Math.abs(dy));
   // ratio >= 1: `toward` is inside the node, so there is no outline to stop at.
   return ratio >= 1 ? center : { x: center.x + dx * ratio, y: center.y + dy * ratio };
 }
@@ -157,6 +152,49 @@ function distanceToSegment(p: Point, a: Point, b: Point): number {
   const lengthSquared = dx * dx + dy * dy;
   const t = lengthSquared ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lengthSquared)) : 0;
   return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+}
+
+export function polylineMidpoint(points: Point[]): Point {
+  if (points.length === 0) return { x: 0, y: 0 };
+  if (points.length === 1) return { ...points[0] };
+  const lengths = points.slice(1).map((point, index) => Math.hypot(point.x - points[index].x, point.y - points[index].y));
+  const total = lengths.reduce((sum, length) => sum + length, 0);
+  if (!total) return { ...points[0] };
+  let remaining = total / 2;
+  for (let index = 0; index < lengths.length; index++) {
+    const length = lengths[index];
+    if (remaining <= length) {
+      const from = points[index];
+      const to = points[index + 1];
+      const ratio = length ? remaining / length : 0;
+      return { x: from.x + (to.x - from.x) * ratio, y: from.y + (to.y - from.y) * ratio };
+    }
+    remaining -= length;
+  }
+  return { ...points[points.length - 1] };
+}
+
+export function nearestRegionBoundary(regions: VisibleRegion[], point: Point, tolerance: number): VisibleRegion | null {
+  let nearest: VisibleRegion | null = null;
+  let nearestDistance = tolerance;
+  for (const region of regions) {
+    if (region.displayMode === 'compact' || region.displayMode === 'collapsed') continue;
+    const topLeft = { x: region.x, y: region.y };
+    const topRight = { x: region.x + region.width, y: region.y };
+    const bottomRight = { x: region.x + region.width, y: region.y + region.height };
+    const bottomLeft = { x: region.x, y: region.y + region.height };
+    const distance = Math.min(
+      distanceToSegment(point, topLeft, topRight),
+      distanceToSegment(point, topRight, bottomRight),
+      distanceToSegment(point, bottomRight, bottomLeft),
+      distanceToSegment(point, bottomLeft, topLeft),
+    );
+    if (distance < nearestDistance) {
+      nearest = region;
+      nearestDistance = distance;
+    }
+  }
+  return nearest;
 }
 
 /**
