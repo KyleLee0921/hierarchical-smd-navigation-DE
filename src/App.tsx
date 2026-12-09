@@ -1,6 +1,16 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { backend } from './editor/backend';
 import { DiagramCanvas } from './editor/DiagramCanvas';
+import {
+  attachNavigationForSave,
+  bootstrapWindowSession,
+  buildSubmachineWindowUrl,
+  createDefaultNavigationState,
+  generateSessionToken,
+  saveSharedDocument,
+  saveWindowNavigation,
+  SHARED_DOC_PREFIX,
+} from './editor/navigationStore';
 import { openPreset, presets } from './editor/presets';
 import {
   openExternalGraph,
@@ -9,21 +19,144 @@ import {
   trackLatestRequest,
   type OpenedDocument,
 } from './editor/session';
-import { useDiagramInteraction } from './editor/useDiagramInteraction';
-import type { LayoutComparison, LayoutMetrics, StateMachineDocument } from './types/graph';
+import {
+  useDiagramInteraction,
+  type SubmachineMenuCommand,
+} from './editor/useDiagramInteraction';
+import type {
+  LayoutComparison,
+  LayoutMetrics,
+  RegionDisplayMode,
+  StateMachineDocument,
+  WindowNavigationState,
+} from './types/graph';
 import { MetricsPanel } from './ui/MetricsPanel';
 import { Toolbar } from './ui/Toolbar';
 
 const SAVE_FILE_NAME = 'state-machine-layout.json';
 
+function menuItemsForMode(mode: RegionDisplayMode): Array<[SubmachineMenuCommand, string]> {
+  switch (mode) {
+    case 'expanded':
+      return [
+        ['collapse', 'Collapse Submachine'],
+        ['fade', 'Fade Submachine'],
+        ['hide', 'Hide Submachine Contents'],
+        ['open-window', 'Open Submachine in New Window'],
+      ];
+    case 'faded':
+    case 'hidden':
+      return [
+        ['restore', 'Show Submachine Normally'],
+        ['collapse', 'Collapse Submachine'],
+        ['open-window', 'Open Submachine in New Window'],
+      ];
+    case 'collapsed':
+      return [
+        ['expand', 'Expand Submachine'],
+        ['compact', 'Expand Compactly'],
+        ['open-window', 'Open Submachine in New Window'],
+      ];
+    case 'compact':
+      return [
+        ['expand', 'Expand Submachine'],
+        ['collapse', 'Collapse Submachine'],
+        ['open-window', 'Open Submachine in New Window'],
+      ];
+  }
+}
+
 export function App() {
-  const [doc, setDoc] = useState<StateMachineDocument | null>(null);
+  const [session] = useState(() =>
+    bootstrapWindowSession(window.location.search, window.localStorage),
+  );
+  const [doc, setDocState] = useState<StateMachineDocument | null>(session.initialDoc);
   const [comparison, setComparison] = useState<LayoutComparison | null>(null);
   const [status, setStatus] = useState({ text: '載入範例或匯入 JSON 開始。', isError: false });
   const notify = useCallback((text: string) => setStatus({ text, isError: false }), []);
-  const editor = useDiagramInteraction(doc, setDoc, notify);
+
+  const setDoc = useCallback(
+    (next: StateMachineDocument) => {
+      setDocState(next);
+      try {
+        saveSharedDocument(window.localStorage, session.docId, next);
+      } catch {
+        // Ignore storage quota or private-browsing errors
+      }
+    },
+    [session.docId],
+  );
+
+  const persistNav = useCallback(
+    (nav: WindowNavigationState) => {
+      try {
+        saveWindowNavigation(window.localStorage, session.docId, session.winId, nav);
+      } catch {
+        // Window navigation remains functional in memory even if storage is unavailable
+      }
+    },
+    [session.docId, session.winId],
+  );
+
+  const openSubmachineWindow = useCallback(
+    (regionId: string) => {
+      if (doc) setDoc(doc);
+      const childWinId = generateSessionToken('win');
+      const url = buildSubmachineWindowUrl(window.location.href, session.docId, childWinId, regionId);
+      window.open(url, '_blank', 'popup,width=1120,height=780,noopener,noreferrer');
+    },
+    [doc, session.docId, setDoc],
+  );
+
+  const editor = useDiagramInteraction(doc, setDoc, notify, {
+    initialNavigation: session.initialNav,
+    onNavigationChange: persistNav,
+    onOpenSubmachineWindow: openSubmachineWindow,
+  });
+
+  // Fit newly opened focused submachine windows once on mount.
+  const shouldAutoFitChild = useRef(
+    Boolean(session.focusRegionId && session.initialDoc && !session.hasStoredNav),
+  );
+  useEffect(() => {
+    if (shouldAutoFitChild.current && doc) {
+      shouldAutoFitChild.current = false;
+      editor.fitToView(doc, session.initialNav);
+    }
+  }, [doc, editor.fitToView, session.initialNav]);
+
+  // Keep URL query params populated so refreshing or spawning sub-windows preserves shared identity.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    let dirty = false;
+    if (!url.searchParams.has('docId')) {
+      url.searchParams.set('docId', session.docId);
+      dirty = true;
+    }
+    if (!url.searchParams.has('winId')) {
+      url.searchParams.set('winId', session.winId);
+      dirty = true;
+    }
+    if (dirty) {
+      window.history.replaceState(window.history.state, '', url);
+    }
+  }, [session.docId, session.winId]);
+
+  // Listen for shared document updates saved from sibling windows.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== `${SHARED_DOC_PREFIX}${session.docId}` || !event.newValue) return;
+      try {
+        setDocState(backend.loadSavedDocument(event.newValue));
+      } catch {
+        // Ignore malformed external updates
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [session.docId]);
+
   const lastMetrics = useRef<LayoutMetrics | null>(null);
-  // Defer O(E^2) metric recomputation while actively dragging so large graphs stay responsive.
   const metrics = useMemo(() => {
     if (!doc) {
       lastMetrics.current = null;
@@ -38,7 +171,10 @@ export function App() {
   }, [doc, editor.isDragging]);
 
   const fail = (action: string, error: unknown) =>
-    setStatus({ text: `${action}失敗：${error instanceof Error ? error.message : String(error)}`, isError: true });
+    setStatus({
+      text: `${action}失敗：${error instanceof Error ? error.message : String(error)}`,
+      isError: true,
+    });
 
   const open = (action: string, produce: () => OpenedDocument) => {
     try {
@@ -46,7 +182,18 @@ export function App() {
       setDoc(opened.doc);
       setComparison(opened.comparison);
       editor.reset();
-      editor.fitToView(opened.doc);
+
+      const navBlock = opened.doc.navigation;
+      const restoredNav =
+        navBlock?.windows[session.winId] ??
+        (navBlock?.activeWindowId ? navBlock.windows[navBlock.activeWindowId] : undefined) ??
+        (navBlock ? Object.values(navBlock.windows)[0] : undefined);
+
+      const nextNav = restoredNav ?? createDefaultNavigationState(null);
+      editor.applyNavigationState(nextNav);
+      if (!restoredNav) {
+        editor.fitToView(opened.doc, nextNav);
+      }
       notify(opened.notice ?? `${action}完成。`);
     } catch (error) {
       fail(action, error);
@@ -56,7 +203,6 @@ export function App() {
   const [startOpenRequest] = useState(trackLatestRequest);
 
   const openFile = (action: string, file: File, parse: (text: string) => OpenedDocument) => {
-    // A file chosen earlier may finish reading later; it must not replace the newer choice.
     const isLatest = startOpenRequest();
     file.text().then(
       (text) => {
@@ -69,13 +215,22 @@ export function App() {
   };
 
   const loadPreset = (index: number) => {
-    startOpenRequest(); // any file still being read is now out of date
+    startOpenRequest();
     open('載入範例', () => openPreset(presets[index]));
   };
 
   const save = () => {
     if (!doc) return;
-    const url = URL.createObjectURL(new Blob([backend.exportDocument(doc)], { type: 'application/json' }));
+    const withNav = attachNavigationForSave(
+      doc,
+      session.docId,
+      session.winId,
+      editor.navigationState,
+      window.localStorage,
+    );
+    const url = URL.createObjectURL(
+      new Blob([backend.exportDocument(withNav)], { type: 'application/json' }),
+    );
     const link = document.createElement('a');
     link.href = url;
     link.download = SAVE_FILE_NAME;
@@ -84,6 +239,10 @@ export function App() {
     notify(`已匯出 ${SAVE_FILE_NAME}。`);
   };
 
+  const focusedRegion = editor.focusRegionId
+    ? doc?.regions.find((r) => r.id === editor.focusRegionId)
+    : undefined;
+
   const modeHint =
     editor.mode === 'add-state'
       ? '點畫布放置新狀態（Esc 取消）'
@@ -91,12 +250,17 @@ export function App() {
         ? editor.pendingSource
           ? '再點目標節點；點同一個節點會建立自環（Esc 取消）'
           : '先點來源節點（Esc 取消）'
-        : '拖曳節點或空白處、滾輪縮放；點連線後可拖轉折點，雙擊新增，右鍵或 Delete 刪除；區域按右鍵收合';
+        : '拖曳空白處平移；滾輪或 Ctrl± 縮放；聚焦畫布按 1/2/3 切換層級；右鍵點擊邊界開啟子機選單';
 
   return (
     <div className="app-shell">
       <header className="app-header">
         <h1>State Machine Diagram Layout Editor</h1>
+        {focusedRegion && (
+          <span className="focus-badge" data-focused-region={focusedRegion.id}>
+            Submachine: {focusedRegion.label ?? focusedRegion.id}
+          </span>
+        )}
       </header>
       <Toolbar
         presetNames={presets.map((preset) => preset.name)}
@@ -109,6 +273,11 @@ export function App() {
         onAutoLayout={() => doc && open('自動排版', () => runAutoLayout(doc))}
         onFitView={() => doc && editor.fitToView(doc)}
         onModeChange={editor.setMode}
+        hierarchyDepth={editor.navigationState.hierarchyDepth}
+        onHierarchyDepthChange={editor.setHierarchyDepth}
+        isFocusedSubmachineWindow={Boolean(editor.focusRegionId)}
+        showExternalConnections={editor.showExternalConnections}
+        onToggleExternalConnections={editor.toggleExternalConnections}
       />
       <main className="app-main">
         <section className="canvas-area">
@@ -123,10 +292,22 @@ export function App() {
           />
           {!doc && <p className="canvas-hint">載入範例或匯入外部 JSON 開始</p>}
           {editor.menu && (
-            <div className="context-menu" role="menu" style={{ left: editor.menu.x, top: editor.menu.y }}>
-              <button type="button" role="menuitem" onClick={editor.runMenuAction}>
-                {editor.menu.collapse ? 'Collapse Region' : 'Expand Region'}
-              </button>
+            <div
+              className="context-menu"
+              role="menu"
+              style={{ left: editor.menu.x, top: editor.menu.y }}
+            >
+              <div className="context-menu-header">Submachine Display</div>
+              {menuItemsForMode(editor.menu.displayMode).map(([cmd, label]) => (
+                <button
+                  key={cmd}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => editor.executeMenuCommand(cmd)}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
           )}
         </section>

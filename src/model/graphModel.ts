@@ -1,9 +1,13 @@
-import type {
-  Point,
-  RegionNode,
-  StateMachineDocument,
-  StateNode,
-  TransitionEdge,
+import {
+  DEFAULT_STATE_HEIGHT,
+  DEFAULT_STATE_WIDTH,
+  type LocalRegionLayout,
+  type Point,
+  type RegionDisplayMode,
+  type RegionNode,
+  type StateMachineDocument,
+  type StateNode,
+  type TransitionEdge,
 } from '../types/graph';
 
 const REGION_EXPAND_MARGIN = 24;
@@ -13,6 +17,17 @@ function clonePoint(p: Point): Point {
   return { x: p.x, y: p.y };
 }
 
+function cloneLocalLayout(layout: LocalRegionLayout): LocalRegionLayout {
+  return {
+    version: 1,
+    nodes: Object.fromEntries(Object.entries(layout.nodes).map(([id, box]) => [id, { ...box }])),
+    regions: Object.fromEntries(Object.entries(layout.regions).map(([id, box]) => [id, { ...box }])),
+    edgeWaypoints: Object.fromEntries(
+      Object.entries(layout.edgeWaypoints).map(([id, pts]) => [id, pts.map(clonePoint)]),
+    ),
+  };
+}
+
 function cloneDocument(doc: StateMachineDocument): StateMachineDocument {
   return {
     schemaVersion: doc.schemaVersion,
@@ -20,19 +35,43 @@ function cloneDocument(doc: StateMachineDocument): StateMachineDocument {
     nodes: doc.nodes.map((n) => ({ ...n })),
     edges: doc.edges.map((e) => ({
       ...e,
+      labelOffset: e.labelOffset ? clonePoint(e.labelOffset) : undefined,
       waypoints: e.waypoints.map(clonePoint),
     })),
     regions: doc.regions.map((r) => ({
       ...r,
       collapsedPosition: r.collapsedPosition ? clonePoint(r.collapsedPosition) : undefined,
+      localLayout: r.localLayout ? cloneLocalLayout(r.localLayout) : undefined,
     })),
+    navigation: doc.navigation
+      ? {
+          version: 1,
+          ...(doc.navigation.activeWindowId ? { activeWindowId: doc.navigation.activeWindowId } : {}),
+          windows: Object.fromEntries(
+            Object.entries(doc.navigation.windows).map(([winId, state]) => [
+              winId,
+              {
+                ...state,
+                viewport: { ...state.viewport },
+                modeOverrides: { ...state.modeOverrides },
+              },
+            ]),
+          ),
+        }
+      : undefined,
     metadata: doc.metadata ? { ...doc.metadata } : undefined,
   };
 }
 
+export function resolveRegionDisplayMode(
+  region: Pick<RegionNode, 'collapsed' | 'displayMode'>,
+): RegionDisplayMode {
+  return region.displayMode ?? (region.collapsed ? 'collapsed' : 'expanded');
+}
+
 /**
- * Expands ancestor regions just enough to keep a moved node or collapsed child circle
- * inside them, without touching any other node's coordinates.
+ * Expands ancestor regions just enough to keep a moved node or proxy inside them,
+ * without touching any other node's coordinates.
  */
 function ensureEnclosingRegions(
   doc: StateMachineDocument,
@@ -50,7 +89,7 @@ function ensureEnclosingRegions(
   while (currentId && !visited.has(currentId)) {
     visited.add(currentId);
     const region = regionMap.get(currentId);
-    if (!region || region.collapsed) {
+    if (!region || resolveRegionDisplayMode(region) === 'collapsed') {
       break;
     }
 
@@ -81,7 +120,84 @@ function ensureEnclosingRegions(
 }
 
 /**
- * Moves a single node (or a collapsed region's circular proxy node) to top-left (x, y).
+ * Computes and stores relative local coordinates for each submachine region
+ * so local arrangements are preserved independently of screen/viewport coordinates.
+ */
+export function snapshotLocalLayouts(doc: StateMachineDocument): StateMachineDocument {
+  const regionById = new Map<string, RegionNode>(doc.regions.map((r) => [r.id, r]));
+  const nodeById = new Map<string, StateNode>(doc.nodes.map((n) => [n.id, n]));
+
+  const belongsToSubtree = (regionId: string | null, ancestorId: string): boolean => {
+    let cur = regionId;
+    const seen = new Set<string>();
+    while (cur && !seen.has(cur)) {
+      if (cur === ancestorId) return true;
+      seen.add(cur);
+      cur = regionById.get(cur)?.parentId ?? null;
+    }
+    return false;
+  };
+
+  return {
+    ...doc,
+    regions: doc.regions.map((region) => {
+      const nodes: LocalRegionLayout['nodes'] = {};
+      for (const n of doc.nodes) {
+        if (belongsToSubtree(n.regionId, region.id)) {
+          nodes[n.id] = {
+            x: n.x - region.x,
+            y: n.y - region.y,
+            width: n.width,
+            height: n.height,
+          };
+        }
+      }
+
+      const regions: LocalRegionLayout['regions'] = {};
+      for (const child of doc.regions) {
+        if (child.id !== region.id && belongsToSubtree(child.parentId, region.id)) {
+          regions[child.id] = {
+            x: child.x - region.x,
+            y: child.y - region.y,
+            width: child.width,
+            height: child.height,
+          };
+        }
+      }
+
+      const edgeWaypoints: LocalRegionLayout['edgeWaypoints'] = {};
+      for (const edge of doc.edges) {
+        const src = nodeById.get(edge.source);
+        const tgt = nodeById.get(edge.target);
+        if (
+          src &&
+          tgt &&
+          belongsToSubtree(src.regionId, region.id) &&
+          belongsToSubtree(tgt.regionId, region.id)
+        ) {
+          edgeWaypoints[edge.id] = edge.waypoints.map((pt) => ({
+            x: pt.x - region.x,
+            y: pt.y - region.y,
+          }));
+        }
+      }
+
+      return {
+        ...region,
+        submachineId: region.submachineId ?? region.id,
+        localLayout: {
+          version: 1,
+          nodes,
+          regions,
+          edgeWaypoints,
+        },
+      };
+    }),
+  };
+}
+
+/**
+ * Moves a single node (or a collapsed/compact submachine proxy) to top-left (x, y).
  * Never moves other nodes or triggers global relayout.
  */
 export function moveNode(
@@ -96,23 +212,22 @@ export function moveNode(
     target.x = x;
     target.y = y;
     ensureEnclosingRegions(next, target.regionId, target);
-    return next;
+    return snapshotLocalLayouts(next);
   }
 
-  const collapsedRegion = next.regions.find((r) => r.id === nodeId && r.collapsed);
-  if (collapsedRegion) {
-    const radius = collapsedRegion.collapsedRadius ?? DEFAULT_COLLAPSED_RADIUS;
-    collapsedRegion.collapsedPosition = {
-      x: x + radius,
-      y: y + radius,
+  const proxyRegion = next.regions.find((r) => r.id === nodeId);
+  if (proxyRegion) {
+    proxyRegion.collapsedPosition = {
+      x: x + DEFAULT_STATE_WIDTH / 2,
+      y: y + DEFAULT_STATE_HEIGHT / 2,
     };
-    ensureEnclosingRegions(next, collapsedRegion.parentId, {
+    ensureEnclosingRegions(next, proxyRegion.parentId, {
       x,
       y,
-      width: radius * 2,
-      height: radius * 2,
+      width: DEFAULT_STATE_WIDTH,
+      height: DEFAULT_STATE_HEIGHT,
     });
-    return next;
+    return snapshotLocalLayouts(next);
   }
 
   throw new Error(`Node not found: ${nodeId}`);
@@ -132,6 +247,23 @@ export function updateEdgeWaypoints(
     throw new Error(`Edge not found: ${edgeId}`);
   }
   edge.waypoints = waypoints.map(clonePoint);
+  return snapshotLocalLayouts(next);
+}
+
+/**
+ * Updates presentation-only label position for an edge without mutating endpoints.
+ */
+export function updateEdgeLabelPosition(
+  doc: StateMachineDocument,
+  edgeId: string,
+  position: Point,
+): StateMachineDocument {
+  const next = cloneDocument(doc);
+  const edge = next.edges.find((e) => e.id === edgeId);
+  if (!edge) {
+    throw new Error(`Edge not found: ${edgeId}`);
+  }
+  edge.labelOffset = clonePoint(position);
   return next;
 }
 
@@ -158,7 +290,7 @@ export function addNode(
   };
   next.nodes.push(created);
   ensureEnclosingRegions(next, created.regionId, created);
-  return next;
+  return snapshotLocalLayouts(next);
 }
 
 /**
@@ -183,21 +315,17 @@ export function addEdge(
     waypoints: edge.waypoints.map(clonePoint),
     isUserCreated: true,
   });
-  return next;
+  return snapshotLocalLayouts(next);
 }
 
 /**
- * Toggles collapse/expand state for a region.
- *
- * CRITICAL INVARIANTS:
- * - Never deletes internal nodes, sub-regions, or internal edges from UnderlyingGraph.
- * - Never modifies any other node's coordinates.
- * - Never overwrites original edge source/target or waypoints.
+ * Updates a submachine region's display mode without modifying any node/edge semantics
+ * or triggering layout regeneration.
  */
-export function toggleRegionCollapse(
+export function setRegionDisplayMode(
   doc: StateMachineDocument,
   regionId: string,
-  collapsed?: boolean,
+  mode: RegionDisplayMode,
 ): StateMachineDocument {
   const next = cloneDocument(doc);
   const region = next.regions.find((r) => r.id === regionId);
@@ -205,10 +333,10 @@ export function toggleRegionCollapse(
     throw new Error(`Region not found: ${regionId}`);
   }
 
-  const targetState = collapsed !== undefined ? collapsed : !region.collapsed;
-  region.collapsed = targetState;
+  region.displayMode = mode;
+  region.collapsed = mode === 'collapsed';
 
-  if (targetState) {
+  if (mode === 'collapsed' || mode === 'compact') {
     if (!region.collapsedPosition) {
       region.collapsedPosition = {
         x: region.x + region.width / 2,
@@ -221,4 +349,27 @@ export function toggleRegionCollapse(
   }
 
   return next;
+}
+
+/**
+ * Toggles collapse/expand state for a region (compatibility wrapper around setRegionDisplayMode).
+ */
+export function toggleRegionCollapse(
+  doc: StateMachineDocument,
+  regionId: string,
+  collapsed?: boolean,
+): StateMachineDocument {
+  const existing = doc.regions.find((r) => r.id === regionId);
+  if (!existing) {
+    throw new Error(`Region not found: ${regionId}`);
+  }
+  const nextMode: RegionDisplayMode =
+    collapsed !== undefined
+      ? collapsed
+        ? 'collapsed'
+        : 'expanded'
+      : resolveRegionDisplayMode(existing) === 'collapsed'
+        ? 'expanded'
+        : 'collapsed';
+  return setRegionDisplayMode(doc, regionId, nextMode);
 }

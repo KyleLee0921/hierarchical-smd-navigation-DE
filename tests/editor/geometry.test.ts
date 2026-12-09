@@ -2,13 +2,15 @@ import { describe, expect, it } from 'vitest';
 import {
   clipToOutline,
   contentBoxes,
+  distanceToRectPerimeter,
   drawEdges,
   fitViewport,
+  hitTestRegionBoundary,
   nearestSegmentIndex,
   screenToWorld,
   zoomAt,
 } from '../../src/editor/geometry';
-import type { VisibleNode } from '../../src/types/graph';
+import { MAX_VIEWPORT_SCALE, type VisibleNode, type VisibleRegion } from '../../src/types/graph';
 
 const box: VisibleNode = { id: 'n', kind: 'state', x: 0, y: 0, width: 100, height: 40, regionId: null };
 const circle: VisibleNode = {
@@ -41,7 +43,7 @@ describe('viewport', () => {
     const anchor = { x: 200, y: 100 };
     const zoomed = zoomAt(view, anchor, 2);
     expect(screenToWorld(zoomed, anchor)).toEqual(screenToWorld(view, anchor));
-    expect(zoomAt(view, anchor, 100).scale).toBe(4);
+    expect(zoomAt(view, anchor, 10000).scale).toBe(MAX_VIEWPORT_SCALE);
     expect(zoomAt(view, anchor, 0.001).scale).toBe(0.2);
   });
 
@@ -140,5 +142,33 @@ describe('edges', () => {
     });
     expect(drawn.waypoints).toHaveLength(2);
     expect(drawn.waypoints.every((point) => point.y < box.y)).toBe(true);
+  });
+});
+
+describe('boundary hit testing', () => {
+  const outer: VisibleRegion = {
+    id: 'outer',
+    parentId: null,
+    x: 100,
+    y: 100,
+    width: 300,
+    height: 200,
+    displayMode: 'expanded',
+  };
+  const inner: VisibleRegion = {
+    id: 'inner',
+    parentId: 'outer',
+    x: 110,
+    y: 110,
+    width: 280,
+    height: 180,
+    displayMode: 'expanded',
+  };
+
+  it('selects the nearest eligible nested boundary within tolerance', () => {
+    expect(distanceToRectPerimeter(outer, { x: 97, y: 150 })).toBe(3);
+    expect(hitTestRegionBoundary([outer, inner], { x: 103, y: 150 }, 6)?.id).toBe('outer');
+    expect(hitTestRegionBoundary([outer, inner], { x: 108, y: 150 }, 6)?.id).toBe('inner');
+    expect(hitTestRegionBoundary([outer, inner], { x: 200, y: 200 }, 6)).toBeNull();
   });
 });

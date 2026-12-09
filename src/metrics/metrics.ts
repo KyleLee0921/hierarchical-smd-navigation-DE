@@ -515,11 +515,14 @@ export function evaluateLayout(doc: StateMachineDocument): LayoutMetrics {
   const visible = projectVisibleGraph(doc);
   const nodeMap = new Map<string, VisibleNode>(visible.nodes.map((n) => [n.id, n]));
 
-  // 1. Node overlaps
+  // 1. Node overlaps (exclude enclosure proxies like compact-region & hidden-boundary)
+  const leafNodes = visible.nodes.filter(
+    (n) => n.kind === 'state' || n.kind === 'collapsed-region',
+  );
   let nodeOverlaps = 0;
-  for (let i = 0; i < visible.nodes.length; i++) {
-    for (let j = i + 1; j < visible.nodes.length; j++) {
-      if (nodesOverlap(visible.nodes[i], visible.nodes[j])) {
+  for (let i = 0; i < leafNodes.length; i++) {
+    for (let j = i + 1; j < leafNodes.length; j++) {
+      if (nodesOverlap(leafNodes[i], leafNodes[j])) {
         nodeOverlaps++;
       }
     }

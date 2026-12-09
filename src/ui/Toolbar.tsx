@@ -12,6 +12,11 @@ export interface ToolbarProps {
   onAutoLayout: () => void;
   onFitView: () => void;
   onModeChange: (mode: Mode) => void;
+  hierarchyDepth: 1 | 2 | 3;
+  onHierarchyDepthChange: (depth: 1 | 2 | 3) => void;
+  isFocusedSubmachineWindow: boolean;
+  showExternalConnections: boolean;
+  onToggleExternalConnections: () => void;
 }
 
 function FileButton({ label, onFile }: { label: string; onFile: (file: File) => void }) {
@@ -29,7 +34,7 @@ function FileButton({ label, onFile }: { label: string; onFile: (file: File) => 
         hidden
         onChange={(event) => {
           const file = event.target.files?.[0];
-          event.target.value = ''; // so that picking the same file again still fires
+          event.target.value = '';
           if (file) onFile(file);
         }}
       />
@@ -88,6 +93,30 @@ export function Toolbar(props: ToolbarProps) {
       <button type="button" onClick={props.onFitView} disabled={!props.hasDocument}>
         符合畫面
       </button>
+      <div className="toolbar-group" role="group" aria-label="階層深度">
+        {([1, 2, 3] as const).map((depth) => (
+          <button
+            key={depth}
+            type="button"
+            aria-pressed={props.hierarchyDepth === depth}
+            onClick={() => props.onHierarchyDepthChange(depth)}
+            disabled={!props.hasDocument}
+          >
+            Depth {depth}
+          </button>
+        ))}
+      </div>
+      {props.isFocusedSubmachineWindow && (
+        <button
+          type="button"
+          aria-pressed={props.showExternalConnections}
+          onClick={props.onToggleExternalConnections}
+        >
+          {props.showExternalConnections
+            ? 'Show External Connections ✓'
+            : 'Show External Connections'}
+        </button>
+      )}
     </nav>
   );
 }

@@ -32,6 +32,16 @@ body {
   font-size: 1.05rem;
 }
 
+.focus-badge {
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  background: #eef2ff;
+  color: #3730a3;
+  border: 1px solid #c7d2fe;
+}
+
 /* Toolbar */
 
 .toolbar {
@@ -111,6 +121,16 @@ button:disabled {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
 }
 
+.context-menu-header {
+  padding: 0.25rem 0.6rem;
+  margin-bottom: 0.2rem;
+  border-bottom: 1px solid #e5e7eb;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #6b7280;
+  white-space: nowrap;
+}
+
 .context-menu button {
   display: block;
   width: 100%;
@@ -132,6 +152,7 @@ button:disabled {
   cursor: grab;
   touch-action: none;
   user-select: none;
+  outline: none;
 }
 
 .diagram-canvas.mode-add-state,
@@ -140,14 +161,25 @@ button:disabled {
 }
 
 .region rect {
+  pointer-events: none;
   fill: rgba(99, 102, 241, 0.05);
   stroke: #6366f1;
-  stroke-width: 1.5;
+}
+
+.region.faded .region-boundary,
+.region.hidden .region-boundary {
+  fill: rgba(107, 114, 128, 0.04);
+  stroke: #6b7280;
+  stroke-dasharray: none;
+}
+
+.region.selected .region-boundary {
+  stroke: #2563eb;
 }
 
 .region text {
+  pointer-events: none;
   fill: #4338ca;
-  font-size: 13px;
   font-weight: 600;
 }
 
@@ -159,12 +191,27 @@ button:disabled {
 .node circle {
   fill: #ffffff;
   stroke: #374151;
-  stroke-width: 1.5;
 }
 
-.node.collapsed circle {
+.node.collapsed-region .submachine-box {
   fill: #eef2ff;
   stroke: #4338ca;
+}
+
+.node.compact-region .submachine-box {
+  fill: #f5f3ff;
+  stroke: #4338ca;
+  stroke-dasharray: 4 2;
+}
+
+.node.external-ref {
+  cursor: default;
+}
+
+.node.external-ref .external-ref-box {
+  fill: #f3f4f6;
+  stroke: #9ca3af;
+  stroke-dasharray: 4 3;
 }
 
 .node.user-created rect {
@@ -175,20 +222,17 @@ button:disabled {
 .node.selected circle,
 .node.pending rect {
   stroke: #2563eb;
-  stroke-width: 3;
 }
 
 .node text {
   fill: #111827;
-  font-size: 13px;
   text-anchor: middle;
   dominant-baseline: central;
   pointer-events: none;
 }
 
-.node text.expand-icon {
+.node text.expand-badge {
   fill: #4338ca;
-  font-size: 16px;
 }
 
 .edge {
@@ -198,7 +242,6 @@ button:disabled {
 .edge-line {
   fill: none;
   stroke: #6b7280;
-  stroke-width: 1.5;
 }
 
 .edge-hit {
@@ -206,21 +249,27 @@ button:disabled {
   stroke: transparent;
 }
 
+.edge-label {
+  fill: #4b5563;
+  text-anchor: middle;
+  paint-order: stroke;
+  stroke: #ffffff;
+  stroke-linejoin: round;
+  cursor: move;
+  user-select: none;
+}
+
 .edge.redirected .edge-line {
   stroke: #6366f1;
 }
 
+.edge.external-edge .edge-line {
+  stroke: #6b7280;
+  stroke-dasharray: 5 3;
+}
+
 .edge.selected .edge-line {
   stroke: #2563eb;
-  stroke-width: 2.5;
-}
-
-#arrow path {
-  fill: #6b7280;
-}
-
-#arrow-selected path {
-  fill: #2563eb;
 }
 
 .waypoint {

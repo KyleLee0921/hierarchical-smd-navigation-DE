@@ -16,7 +16,7 @@ export interface OpenedDocument {
 /** Runs the layout engine: only for new external input or an explicit Auto Layout. */
 export function runAutoLayout(doc: StateMachineDocument): OpenedDocument {
   const baseline = backend.computeBaselineLayout(doc).document;
-  const optimized = backend.computeLayout(doc).document;
+  const optimized = backend.snapshotLocalLayouts(backend.computeLayout(doc).document);
   return { doc: optimized, comparison: backend.compareLayouts(baseline, optimized) };
 }
 

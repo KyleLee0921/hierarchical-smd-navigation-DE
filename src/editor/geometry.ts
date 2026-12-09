@@ -1,5 +1,12 @@
-/** Pure drawing geometry: no React, no document mutation. */
-import type { Point, VisibleEdge, VisibleGraph, VisibleNode } from '../types/graph';
+/** Pure drawing geometry & boundary hit-testing: no React, no document mutation. */
+import {
+  MAX_VIEWPORT_SCALE,
+  type Point,
+  type VisibleEdge,
+  type VisibleGraph,
+  type VisibleNode,
+  type VisibleRegion,
+} from '../types/graph';
 
 /** screen = world * scale + (x, y) */
 export interface Viewport {
@@ -25,12 +32,10 @@ export interface DrawnEdge {
 
 const MIN_SCALE = 0.2;
 const MIN_FIT_SCALE = 0.02;
-const MAX_SCALE = 4;
+const MAX_SCALE = MAX_VIEWPORT_SCALE;
 const SELF_LOOP_HEIGHT = 36;
+const LANE_SPACING = 28;
 
-// (x, y) is the top-left corner for states and regions, and for a collapsed
-// circle the top-left of its bounding box. The shared types do not say so;
-// Member A's model uses this convention.
 export function boxCenter(box: Box): Point {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
@@ -75,16 +80,15 @@ export function clipToOutline(node: VisibleNode, toward: Point): Point {
   const dx = toward.x - center.x;
   const dy = toward.y - center.y;
   if (dx === 0 && dy === 0) return center;
-  const ratio =
-    node.kind === 'collapsed-region'
-      ? (node.radius ?? node.width / 2) / Math.hypot(dx, dy)
-      : Math.min(node.width / 2 / Math.abs(dx), node.height / 2 / Math.abs(dy));
-  // ratio >= 1: `toward` is inside the node, so there is no outline to stop at.
+  const isCircle = node.kind === 'collapsed-region' && node.radius !== undefined;
+  const ratio = isCircle
+    ? node.radius! / Math.hypot(dx, dy)
+    : Math.min(node.width / 2 / Math.abs(dx), node.height / 2 / Math.abs(dy));
   return ratio >= 1 ? center : { x: center.x + dx * ratio, y: center.y + dy * ratio };
 }
 
-export function selfLoopWaypoints(node: Box): Point[] {
-  const y = node.y - SELF_LOOP_HEIGHT;
+export function selfLoopWaypoints(node: Box, scale = 1): Point[] {
+  const y = node.y - SELF_LOOP_HEIGHT * scale;
   return [
     { x: node.x + node.width * 0.2, y },
     { x: node.x + node.width * 0.8, y },
@@ -100,10 +104,6 @@ export function bentMidpoint(a: Point, b: Point, offset: number): Point {
   };
 }
 
-const LANE_SPACING = 28;
-
-// Collapsing can put several straight edges on the same two shapes, hiding all
-// but one. Give each a bend that is drawn only: the data is left alone.
 function fanOutRedirected(edges: VisibleEdge[], nodes: Map<string, VisibleNode>): Map<string, Point> {
   const groups = new Map<string, VisibleEdge[]>();
   for (const edge of edges) {
@@ -113,11 +113,11 @@ function fanOutRedirected(edges: VisibleEdge[], nodes: Map<string, VisibleNode>)
   }
   const bends = new Map<string, Point>();
   for (const [key, group] of groups) {
-    // Measure from the same end for every edge, whichever way each one points.
     const [a, b] = (JSON.parse(key) as string[]).map((id) => nodes.get(id));
     if (group.length < 2 || !a || !b) continue;
     group.forEach((edge, i) => {
-      const offset = (i - (group.length - 1) / 2) * LANE_SPACING;
+      const s = edge.originTransform?.scale ?? 1;
+      const offset = (i - (group.length - 1) / 2) * LANE_SPACING * s;
       bends.set(edge.id, bentMidpoint(boxCenter(a), boxCenter(b), offset));
     });
   }
@@ -131,8 +131,9 @@ export function drawEdges(graph: VisibleGraph): DrawnEdge[] {
     const source = nodes.get(edge.displaySource);
     const target = nodes.get(edge.displayTarget);
     if (!source || !target) return [];
+    const scale = edge.originTransform?.scale ?? source.originTransform?.scale ?? 1;
     const waypoints =
-      edge.waypoints.length === 0 && source === target ? selfLoopWaypoints(source) : edge.waypoints;
+      edge.waypoints.length === 0 && source === target ? selfLoopWaypoints(source, scale) : edge.waypoints;
     const laneBend = laneBends.get(edge.id);
     const path = laneBend ? [laneBend] : waypoints;
     const start = clipToOutline(source, path[0] ?? boxCenter(target));
@@ -141,7 +142,7 @@ export function drawEdges(graph: VisibleGraph): DrawnEdge[] {
   });
 }
 
-/** Everything "fit to view" has to show: the shapes, and the arrows along the bends they are drawn with. */
+/** Everything "fit to view" has to show: shapes and arrows along drawn bends. */
 export function contentBoxes(graph: VisibleGraph): Box[] {
   const arrows = drawEdges(graph).flatMap(({ points }) => points.map(({ x, y }) => ({ x, y, width: 0, height: 0 })));
   return [...graph.nodes, ...graph.regions, ...arrows];
@@ -157,6 +158,69 @@ function distanceToSegment(p: Point, a: Point, b: Point): number {
   const lengthSquared = dx * dx + dy * dy;
   const t = lengthSquared ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lengthSquared)) : 0;
   return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+}
+
+/** Point halfway along the total arc length of a polyline. */
+export function polylineMidpoint(points: Point[]): Point {
+  if (points.length === 0) return { x: 0, y: 0 };
+  if (points.length === 1) return { ...points[0] };
+  const segLengths: number[] = [];
+  let total = 0;
+  for (let i = 0; i + 1 < points.length; i++) {
+    const len = Math.hypot(points[i + 1].x - points[i].x, points[i + 1].y - points[i].y);
+    segLengths.push(len);
+    total += len;
+  }
+  if (total === 0) return { ...points[0] };
+  let rem = total / 2;
+  for (let i = 0; i < segLengths.length; i++) {
+    const len = segLengths[i];
+    if (rem <= len) {
+      const ratio = len > 0 ? rem / len : 0;
+      return {
+        x: points[i].x + (points[i + 1].x - points[i].x) * ratio,
+        y: points[i].y + (points[i + 1].y - points[i].y) * ratio,
+      };
+    }
+    rem -= len;
+  }
+  return { ...points[points.length - 1] };
+}
+
+/** Shortest Euclidean distance from `point` to any of the four sides of `box`. */
+export function distanceToRectPerimeter(box: Box, point: Point): number {
+  const tl = { x: box.x, y: box.y };
+  const tr = { x: box.x + box.width, y: box.y };
+  const br = { x: box.x + box.width, y: box.y + box.height };
+  const bl = { x: box.x, y: box.y + box.height };
+  return Math.min(
+    distanceToSegment(point, tl, tr),
+    distanceToSegment(point, tr, br),
+    distanceToSegment(point, br, bl),
+    distanceToSegment(point, bl, tl),
+  );
+}
+
+/**
+ * Finds the visible region boundary closest to `point` within `toleranceWorld`.
+ * Works for dotted (expanded) and solid (faded/hidden) enclosures alike.
+ */
+export function hitTestRegionBoundary(
+  regions: VisibleRegion[],
+  point: Point,
+  toleranceWorld: number,
+): VisibleRegion | null {
+  let best: VisibleRegion | null = null;
+  let bestDist = toleranceWorld;
+  for (const region of regions) {
+    if (region.displayMode === 'collapsed' || region.displayMode === 'compact') continue;
+    const dist = distanceToRectPerimeter(region, point);
+    if (dist <= bestDist) {
+      bestDist = dist;
+      best = region;
+    }
+  }
+  return best;
 }
 
 /**

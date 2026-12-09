@@ -3,27 +3,30 @@ import cyclesFeedback from '../../fixtures/cycles-feedback.json';
 import highCrossing from '../../fixtures/high-crossing.json';
 import linearBranch from '../../fixtures/linear-branch.json';
 import nestedRegions from '../../fixtures/nested-regions.json';
+import orderProcessing3Level from '../../fixtures/order-processing-3-level.json';
 import { backend } from '../../src/editor/backend';
 import { openPreset, presets } from '../../src/editor/presets';
 import { openExternalGraph, openSavedDocument } from '../../src/editor/session';
 import type { ExternalGraphInput } from '../../src/types/graph';
 
 describe('Full A + B + C End-to-End Integration', () => {
-  it('auto-discovers all 4 Member A fixtures with the real backend', () => {
+  it('auto-discovers all benchmark and hierarchical navigation fixtures with the real backend', () => {
     expect(presets.map((p) => p.name).sort()).toEqual([
       'cycles-feedback.json',
       'high-crossing.json',
       'linear-branch.json',
       'nested-regions.json',
+      'order-processing-3-level.json',
     ]);
   });
 
-  it('auto-layouts all 4 benchmark fixtures with 0 node overlaps and crossing reduction on high-crossing', () => {
+  it('auto-layouts all fixtures with 0 node overlaps and crossing reduction on high-crossing', () => {
     const cases: Array<[string, ExternalGraphInput]> = [
       ['linear-branch.json', linearBranch as ExternalGraphInput],
       ['cycles-feedback.json', cyclesFeedback as ExternalGraphInput],
       ['high-crossing.json', highCrossing as ExternalGraphInput],
       ['nested-regions.json', nestedRegions as ExternalGraphInput],
+      ['order-processing-3-level.json', orderProcessing3Level as ExternalGraphInput],
     ];
 
     for (const [name, raw] of cases) {

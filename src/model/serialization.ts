@@ -1,15 +1,28 @@
-import type {
-  ExternalGraphInput,
-  Point,
-  RegionNode,
-  StateMachineDocument,
-  StateNode,
-  TransitionEdge,
+import {
+  MAX_VIEWPORT_SCALE,
+  type ExternalGraphInput,
+  type LocalRegionLayout,
+  type NavigationPersistence,
+  type Point,
+  type RectBox,
+  type RegionDisplayMode,
+  type RegionNode,
+  type StateMachineDocument,
+  type StateNode,
+  type TransitionEdge,
+  type WindowNavigationState,
 } from '../types/graph';
 
 const DEFAULT_NODE_WIDTH = 120;
 const DEFAULT_NODE_HEIGHT = 50;
 const DEFAULT_COLLAPSED_RADIUS = 36;
+const VALID_DISPLAY_MODES: ReadonlySet<string> = new Set<RegionDisplayMode>([
+  'expanded',
+  'collapsed',
+  'faded',
+  'hidden',
+  'compact',
+]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -24,6 +37,140 @@ function parsePoint(raw: unknown, context: string): Point {
     throw new Error(`Invalid point in ${context}`);
   }
   return { x: raw.x, y: raw.y };
+}
+
+function parseDisplayMode(value: unknown, context: string): RegionDisplayMode | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !VALID_DISPLAY_MODES.has(value)) {
+    throw new Error(`Invalid displayMode in ${context}`);
+  }
+  return value as RegionDisplayMode;
+}
+
+function parseRectBox(raw: unknown, context: string): RectBox {
+  if (
+    !isRecord(raw) ||
+    !isFiniteNumber(raw.x) ||
+    !isFiniteNumber(raw.y) ||
+    !isFiniteNumber(raw.width) ||
+    !isFiniteNumber(raw.height) ||
+    raw.width < 0 ||
+    raw.height < 0
+  ) {
+    throw new Error(`Invalid box geometry in ${context}`);
+  }
+  return { x: raw.x, y: raw.y, width: raw.width, height: raw.height };
+}
+
+function parseLocalLayout(raw: unknown, regionId: string): LocalRegionLayout | undefined {
+  if (raw === undefined) return undefined;
+  if (
+    !isRecord(raw) ||
+    raw.version !== 1 ||
+    !isRecord(raw.nodes) ||
+    !isRecord(raw.regions) ||
+    !isRecord(raw.edgeWaypoints)
+  ) {
+    throw new Error(`Invalid localLayout on region ${regionId}`);
+  }
+
+  const nodes: Record<string, RectBox> = {};
+  for (const [id, box] of Object.entries(raw.nodes)) {
+    nodes[id] = parseRectBox(box, `region ${regionId}.localLayout.nodes.${id}`);
+  }
+
+  const regions: Record<string, RectBox> = {};
+  for (const [id, box] of Object.entries(raw.regions)) {
+    regions[id] = parseRectBox(box, `region ${regionId}.localLayout.regions.${id}`);
+  }
+
+  const edgeWaypoints: Record<string, Point[]> = {};
+  for (const [id, pts] of Object.entries(raw.edgeWaypoints)) {
+    if (!Array.isArray(pts)) {
+      throw new Error(`Invalid localLayout edgeWaypoints for ${id} in region ${regionId}`);
+    }
+    edgeWaypoints[id] = pts.map((pt, idx) =>
+      parsePoint(pt, `region ${regionId}.localLayout.edgeWaypoints.${id}[${idx}]`),
+    );
+  }
+
+  return { version: 1, nodes, regions, edgeWaypoints };
+}
+
+function parseNavigation(
+  raw: unknown,
+  regionIds: Set<string>,
+  submachineIds: Set<string>,
+): NavigationPersistence | undefined {
+  if (raw === undefined) return undefined;
+  if (!isRecord(raw) || raw.version !== 1 || !isRecord(raw.windows)) {
+    throw new Error('Invalid navigation persistence block');
+  }
+
+  const windows: Record<string, WindowNavigationState> = {};
+  for (const [winId, entry] of Object.entries(raw.windows)) {
+    if (!isRecord(entry) || !isRecord(entry.viewport)) {
+      throw new Error(`Invalid navigation window entry: ${winId}`);
+    }
+    const { x, y, scale } = entry.viewport;
+    if (
+      !isFiniteNumber(x) ||
+      !isFiniteNumber(y) ||
+      !isFiniteNumber(scale) ||
+      scale <= 0 ||
+      scale > MAX_VIEWPORT_SCALE
+    ) {
+      throw new Error(`Invalid viewport in navigation window ${winId}`);
+    }
+    if (
+      entry.hierarchyDepth !== 1 &&
+      entry.hierarchyDepth !== 2 &&
+      entry.hierarchyDepth !== 3
+    ) {
+      throw new Error(`Invalid hierarchyDepth in navigation window ${winId}`);
+    }
+    if (typeof entry.showExternalConnections !== 'boolean') {
+      throw new Error(`Invalid showExternalConnections in navigation window ${winId}`);
+    }
+    const focusRegionId =
+      typeof entry.focusRegionId === 'string' ? entry.focusRegionId : null;
+    if (focusRegionId !== null && !regionIds.has(focusRegionId)) {
+      throw new Error(`Unknown focusRegionId ${focusRegionId} in navigation window ${winId}`);
+    }
+    if (!isRecord(entry.modeOverrides)) {
+      throw new Error(`Invalid modeOverrides in navigation window ${winId}`);
+    }
+    const modeOverrides: Record<string, RegionDisplayMode> = {};
+    for (const [id, mode] of Object.entries(entry.modeOverrides)) {
+      if (!regionIds.has(id) && !submachineIds.has(id)) {
+        throw new Error(`Unknown region override ${id} in navigation window ${winId}`);
+      }
+      const parsed = parseDisplayMode(mode, `navigation.${winId}.modeOverrides.${id}`);
+      if (!parsed) {
+        throw new Error(`Missing override mode for ${id} in navigation window ${winId}`);
+      }
+      modeOverrides[id] = parsed;
+    }
+
+    windows[winId] = {
+      viewport: { x, y, scale },
+      hierarchyDepth: entry.hierarchyDepth,
+      focusRegionId,
+      showExternalConnections: entry.showExternalConnections,
+      modeOverrides,
+    };
+  }
+
+  const activeWindowId =
+    typeof raw.activeWindowId === 'string' && Object.hasOwn(windows, raw.activeWindowId)
+      ? raw.activeWindowId
+      : undefined;
+
+  return {
+    version: 1,
+    ...(activeWindowId ? { activeWindowId } : {}),
+    windows,
+  };
 }
 
 function assertNoRegionCycles(regions: RegionNode[]): void {
@@ -42,9 +189,8 @@ function assertNoRegionCycles(regions: RegionNode[]): void {
 }
 
 /**
- * Imports an external state machine graph structure (from upstream groups) into
- * our normalized Underlying Graph. Marks layoutApplied: false so the editor
- * runs automatic layout on first open.
+ * Imports an external state machine graph structure into our normalized Underlying Graph.
+ * Marks layoutApplied: false so the editor runs automatic layout on first open.
  */
 export function importExternalGraph(
   rawJson: string | ExternalGraphInput,
@@ -85,8 +231,6 @@ export function importExternalGraph(
     }
   }
 
-  // Validate node IDs and node/region ID collisions BEFORE resolving region parents,
-  // so a node sharing an ID with a region always reports the ID collision directly.
   const nodeIds = new Set<string>();
   for (const n of parsed.nodes) {
     if (!isRecord(n) || typeof n.id !== 'string' || !n.id) {
@@ -101,7 +245,6 @@ export function importExternalGraph(
     nodeIds.add(n.id);
   }
 
-  // Validate every child referenced in regions[].children exists as a node or region.
   for (const [childId, ownerRegionId] of childToRegion.entries()) {
     if (!nodeIds.has(childId) && !regionIds.has(childId)) {
       throw new Error(`Region ${ownerRegionId} lists unknown child id: ${childId}`);
@@ -129,15 +272,21 @@ export function importExternalGraph(
       throw new Error(`Region ${id} references unknown parent region: ${parentId}`);
     }
 
+    const displayMode = parseDisplayMode(rec.displayMode, `region ${id}`) ?? 'expanded';
+    const submachineId =
+      typeof rec.submachineId === 'string' && rec.submachineId ? rec.submachineId : id;
+
     return {
       id,
+      submachineId,
       label: typeof rec.label === 'string' ? rec.label : id,
       parentId,
       x: 0,
       y: 0,
       width: 0,
       height: 0,
-      collapsed: false,
+      collapsed: displayMode === 'collapsed',
+      displayMode,
       collapsedRadius: DEFAULT_COLLAPSED_RADIUS,
     };
   });
@@ -212,6 +361,9 @@ export function importExternalGraph(
       source: e.source,
       target: e.target,
       label: typeof e.label === 'string' ? e.label : undefined,
+      ...(e.labelOffset
+        ? { labelOffset: parsePoint(e.labelOffset, `edge ${id}.labelOffset`) }
+        : {}),
       waypoints: [],
       isUserCreated: false,
     };
@@ -229,7 +381,7 @@ export function importExternalGraph(
 
 /**
  * Serializes the complete StateMachineDocument (including layout positions,
- * sizes, manual waypoints, region hierarchy, collapsed states, and user-created elements).
+ * sizes, manual waypoints, region hierarchy, display modes, local layouts, and navigation state).
  */
 export function exportDocument(doc: StateMachineDocument): string {
   const payload: StateMachineDocument = {
@@ -238,6 +390,7 @@ export function exportDocument(doc: StateMachineDocument): string {
     nodes: doc.nodes.map((n) => ({ ...n })),
     edges: doc.edges.map((e) => ({
       ...e,
+      ...(e.labelOffset ? { labelOffset: { x: e.labelOffset.x, y: e.labelOffset.y } } : {}),
       waypoints: e.waypoints.map((p) => ({ x: p.x, y: p.y })),
     })),
     regions: doc.regions.map((r) => ({
@@ -246,6 +399,9 @@ export function exportDocument(doc: StateMachineDocument): string {
         ? { x: r.collapsedPosition.x, y: r.collapsedPosition.y }
         : undefined,
     })),
+    ...(doc.navigation
+      ? { navigation: JSON.parse(JSON.stringify(doc.navigation)) as NavigationPersistence }
+      : {}),
     metadata: doc.metadata ? { ...doc.metadata } : undefined,
   };
   return JSON.stringify(payload, null, 2);
@@ -253,9 +409,8 @@ export function exportDocument(doc: StateMachineDocument): string {
 
 /**
  * Loads and validates a previously saved StateMachineDocument JSON.
- *
- * CRITICAL REQUIREMENT: Restores exact coordinates, waypoints, collapsed states,
- * and user-created elements WITHOUT invoking automatic layout.
+ * Restores exact coordinates, waypoints, display modes, and navigation state
+ * WITHOUT invoking automatic layout.
  */
 export function loadSavedDocument(rawJson: string | unknown): StateMachineDocument {
   const parsed: unknown =
@@ -301,8 +456,14 @@ export function loadSavedDocument(rawJson: string | unknown): StateMachineDocume
     }
 
     const parentId = typeof r.parentId === 'string' ? r.parentId : null;
+    const displayMode = parseDisplayMode(r.displayMode, `region ${r.id}`);
+    const localLayout = parseLocalLayout(r.localLayout, r.id);
+
     return {
       id: r.id,
+      ...(typeof r.submachineId === 'string' && r.submachineId
+        ? { submachineId: r.submachineId }
+        : {}),
       label: typeof r.label === 'string' ? r.label : undefined,
       parentId,
       x: r.x,
@@ -310,6 +471,8 @@ export function loadSavedDocument(rawJson: string | unknown): StateMachineDocume
       width: r.width,
       height: r.height,
       collapsed: r.collapsed,
+      ...(displayMode !== undefined ? { displayMode } : {}),
+      ...(localLayout !== undefined ? { localLayout } : {}),
       collapsedPosition: r.collapsedPosition
         ? parsePoint(r.collapsedPosition, `region ${r.id}.collapsedPosition`)
         : undefined,
@@ -393,6 +556,9 @@ export function loadSavedDocument(rawJson: string | unknown): StateMachineDocume
       source: e.source,
       target: e.target,
       label: typeof e.label === 'string' ? e.label : undefined,
+      ...(e.labelOffset
+        ? { labelOffset: parsePoint(e.labelOffset, `edge ${e.id}.labelOffset`) }
+        : {}),
       waypoints: e.waypoints.map((wp, wIdx) =>
         parsePoint(wp, `edge ${e.id}.waypoints[${wIdx}]`),
       ),
@@ -400,12 +566,16 @@ export function loadSavedDocument(rawJson: string | unknown): StateMachineDocume
     };
   });
 
+  const submachineIds = new Set(regions.map((r) => r.submachineId ?? r.id));
+  const navigation = parseNavigation(parsed.navigation, regionIds, submachineIds);
+
   return {
     schemaVersion: '1.0',
     layoutApplied: true,
     nodes,
     edges,
     regions,
+    ...(navigation ? { navigation } : {}),
     metadata: isRecord(parsed.metadata) ? { ...parsed.metadata } : undefined,
   };
 }
