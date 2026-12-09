@@ -1,0 +1,39 @@
+{
+  "protocol_version": "0.1",
+  "event_id": "E-20261209T162358Z-B143245018-dbab78ba3f",
+  "event_type": "integration_result",
+  "group_id": "DE",
+  "person_id": "B143245018",
+  "created_at": "2026-12-09T16:23:58.809835Z",
+  "related_events": [
+    "E-20261209T124912Z-B142040013-fa89e90438"
+  ],
+  "change_id": "C-B142040013-f6c9cc4e45",
+  "target_branch": "people/B143245018/review-and-polish",
+  "result": "success",
+  "merge_commit": "127c2dd408685613340db50b40442c2b0e461be2",
+  "conflicts": [],
+  "conflict_resolution_summary": "No textual or semantic conflicts; branch diverged only by B143245018 membership and review metadata.",
+  "verification": {
+    "build": "pass",
+    "tests": "pass",
+    "semantic_review": "pass"
+  },
+  "summary": "Cleanly integrated B142040013 hierarchical navigation implementation (C-B142040013-f6c9cc4e45) onto B143245018 branch; all 28 D&E acceptance requirements, interfaces, and semantic invariants preserved.",
+  "validation": {
+    "automated_result": "pass",
+    "results": [
+      {
+        "argv": [
+          "C:\\Users\\user\\pipx\\venvs\\groupctl\\Scripts\\python.exe",
+          "scripts/run_checks.py"
+        ],
+        "exit_code": 0,
+        "stdout": "[run_checks] Running: C:\\Program Files\\nodejs\\npm.cmd run typecheck\n\n> state-machine-diagram-layout-editor@0.1.0 typecheck\n> tsc --noEmit\n\n[run_checks] Running: C:\\Program Files\\nodejs\\npm.cmd test\n\n> state-machine-diagram-layout-editor@0.1.0 test\n> vitest run\n\n\n\u001b[1m\u001b[46m RUN \u001b[49m\u001b[22m \u001b[36mv3.2.7 \u001b[39m\u001b[90mC:/Users/user/AppData/Local/Temp/groupctl-test-8dnum95n/checkout\u001b[39m\n\n \u001b[32m✓\u001b[39m tests/model/model.test.ts \u001b[2m(\u001b[22m\u001b[2m13 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 23\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m✓\u001b[39m tests/model/hierarchicalDisplay.test.ts \u001b[2m(\u001b[22m\u001b[2m13 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 34\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m✓\u001b[39m tests/layout/layout.test.ts \u001b[2m(\u001b[22m\u001b[2m22 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 51\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m✓\u001b[39m tests/metrics/metrics.test.ts \u001b[2m(\u001b[22m\u001b[2m13 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 37\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m✓\u001b[39m tests/editor/rendering.test.tsx \u001b[2m(\u001b[22m\u001b[2m7 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 38\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m✓\u001b[39m tests/integration/endToEnd.test.ts \u001b[2m(\u001b[22m\u001b[2m4 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 80\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m✓\u001b[39m tests/editor/session.test.ts \u001b[2m(\u001b[22m\u001b[2m8 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 51\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m✓\u001b[39m tests/editor/windowSession.test.ts \u001b[2m(\u001b[22m\u001b[2m5 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 12\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m✓\u001b[39m tests/editor/editorActions.test.ts \u001b[2m(\u001b[22m\u001b[2m9 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 16\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m✓\u001b[39m tests/editor/geometry.test.ts \u001b[2m(\u001b[22m\u001b[2m10 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 12\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m✓\u001b[39m tests/model/contract.test.ts \u001b[2m(\u001b[22m\u001b[2m1 test\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 4\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m✓\u001b[39m tests/editor/openRequests.test.ts \u001b[2m(\u001b[22m\u001b[2m1 test\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 3\u001b[2mms\u001b[22m\u001b[39m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m12 passed\u001b[39m\u001b[22m\u001b[90m (12)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m106 passed\u001b[39m\u001b[22m\u001b[90m (106)\u001b[39m\n\u001b[2m   Start at \u001b[22m 01:23:37\n\u001b[2m   Duration \u001b[22m 1.93s\u001b[2m (transform 863ms, setup 0ms, collect 2.75s, tests 361ms, environment 3ms, prepare 2.77s)\u001b[22m\n\n[run_checks] Running: C:\\Program Files\\nodejs\\npm.cmd run build\n\n> state-machine-diagram-layout-editor@0.1.0 build\n> tsc --noEmit && vite build\n\n\u001b[36mvite v6.4.6 \u001b[32mbuilding for production...\u001b[36m\u001b[39m\ntransforming...\n\u001b[32m✓\u001b[39m 57 modules transformed.\nrendering chunks...\ncomputing gzip size...\n\u001b[2mdist/\u001b[22m\u001b[32mindex.html                 \u001b[39m\u001b[1m\u001b[2m  0.44 kB\u001b[22m\u001b[1m\u001b[22m\u001b[2m │ gzip:  0.30 kB\u001b[22m\n\u001b[2mdist/\u001b[22m\u001b[35massets/index-DXuN-bga.css  \u001b[39m\u001b[1m\u001b[2m  3.68 kB\u001b[22m\u001b[1m\u001b[22m\u001b[2m │ gzip:  1.37 kB\u001b[22m\n\u001b[2mdist/\u001b[22m\u001b[36massets/index-JAOLGYrX.js   \u001b[39m\u001b[1m\u001b[2m304.90 kB\u001b[22m\u001b[1m\u001b[22m\u001b[2m │ gzip: 96.53 kB\u001b[22m\n\u001b[32m✓ built in 866ms\u001b[39m\n[run_checks] Running: C:\\Program Files\\nodejs\\npm.cmd run test:e2e\n\n> state-machine-diagram-layout-editor@0.1.0 test:e2e\n> playwright test\n\n\nRunning 4 tests using 1 worker\n\n  ok 1 e2e\\navigation.spec.ts:40:1 › three-level depth, mode menus, compact expansion and geometry persistence work in the browser (3.4s)\n  ok 2 e2e\\navigation.spec.ts:121:1 › wheel and Ctrl zoom stay independent of pan and hierarchy depth (1.4s)\n  ok 3 e2e\\navigation.spec.ts:188:1 › submachine windows retain document identity, external placeholders and main-window state (2.3s)\n  ok 4 e2e\\navigation.spec.ts:232:1 › expanded geometry and semantic endpoints survive collapse, pan, hide and restore (1.4s)\n\n  4 passed (12.8s)\n",
+        "stderr": "",
+        "counts": null,
+        "evidence_state": "pass"
+      }
+    ]
+  }
+}
