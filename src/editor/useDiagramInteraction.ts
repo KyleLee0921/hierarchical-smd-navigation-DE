@@ -10,6 +10,7 @@ import { createState, createTransition, dragNode, insertAt, removeAt, replaceAt 
 import {
   contentBoxes,
   drawEdges,
+  distanceToBoxBoundary,
   fitViewport,
   nearestSegmentIndex,
   nearestRegionBoundary,
@@ -63,7 +64,7 @@ export function useDiagramInteraction(
   const drag = useRef<Drag | null>(null);
   const draggingDocRef = useRef(false);
   const [isDragging, setIsDragging] = useState(false);
-  const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, scale: 1 });
+  const [viewport, setViewport] = useState<Viewport>(options.initialView?.viewport ?? { x: 0, y: 0, scale: 1 });
   const [mode, setModeState] = useState<Mode>('select');
   const [pendingSource, setPendingSource] = useState<string | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -92,9 +93,17 @@ export function useDiagramInteraction(
 
   const setHierarchyDepth = useCallback((depth: 1 | 2 | 3) => {
     setHierarchyDepthState(depth);
-    setDisplayOverrides({});
+    // Explicit depth commands replace local manual modes, not the shared document.
+    const byId = new Map(doc?.regions.map((region) => [region.id, region]) ?? []);
+    const overrides: Record<string, SubmachineDisplayMode> = {};
+    for (const region of byId.values()) {
+      let level = 1;
+      for (let parent = region.parentId; parent && parent !== focusedSubmachineId; parent = byId.get(parent)?.parentId ?? null) level++;
+      overrides[region.id] = level >= depth ? 'collapsed' : 'expanded';
+    }
+    setDisplayOverrides(overrides);
     setMenu(null);
-  }, []);
+  }, [doc, focusedSubmachineId]);
 
   const setViewState = useCallback((view: DiagramViewState) => {
     setViewport(view.viewport);
@@ -118,10 +127,10 @@ export function useDiagramInteraction(
     setSelection(null);
   }, [setMode]);
 
-  const fitToView = useCallback((target: StateMachineDocument) => {
+  const fitToView = useCallback((target: StateMachineDocument, view?: DiagramViewState) => {
     const rect = svgRef.current?.getBoundingClientRect();
     if (!rect) return;
-    setViewport(fitViewport(contentBoxes(backend.projectVisibleGraph(target, projectionOptions)), rect.width, rect.height));
+    setViewport(fitViewport(contentBoxes(backend.projectVisibleGraph(target, view ?? projectionOptions)), rect.width, rect.height));
   }, [hierarchyDepth, displayOverrides, focusedSubmachineId, showExternalConnections]);
 
   const deleteWaypoint = useCallback(
@@ -261,6 +270,22 @@ export function useDiagramInteraction(
     });
   };
 
+  // Edge hit paths and labels can lie over an enclosure. Resolve its menu
+  // geometrically even when the event target is not the enclosure itself.
+  const nearestMenuBoundary = (point: Point) => {
+    const tolerance = 6 / viewport.scale;
+    const boundary = nearestRegionBoundary(graph.regions, point, tolerance);
+    let nearest = boundary ? { id: boundary.id, mode: boundary.displayMode, distance: distanceToBoxBoundary(boundary, point) } : null;
+    for (const node of graph.nodes) {
+      if (node.kind !== 'compact-region' && node.kind !== 'collapsed-region') continue;
+      const distance = distanceToBoxBoundary(node, point);
+      if (distance <= tolerance && (!nearest || distance < nearest.distance)) {
+        nearest = { id: node.sourceRegionId ?? node.id, mode: node.displayMode, distance };
+      }
+    }
+    return nearest;
+  };
+
   const handlers: CanvasHandlers = {
     onBackgroundPointerDown(event) {
       if (event.button !== 0) return;
@@ -280,9 +305,9 @@ export function useDiagramInteraction(
     onBackgroundContextMenu(event) {
       event.preventDefault();
       const world = screenToWorld(viewport, canvasPoint(event));
-      const region = nearestRegionBoundary(graph.regions, world, 6 / viewport.scale);
+      const region = nearestMenuBoundary(world);
       if (region) {
-        showRegionMenu(event, region.id, region.displayMode);
+        showRegionMenu(event, region.id, region.mode);
         return;
       }
       setMenu(null);
@@ -336,7 +361,14 @@ export function useDiagramInteraction(
     onNodeContextMenu(event, node) {
       event.preventDefault();
       event.stopPropagation();
-      if (node.kind === 'collapsed-region' || node.kind === 'compact-region') {
+      const point = screenToWorld(viewport, canvasPoint(event));
+      const boundary = nearestMenuBoundary(point);
+      const proxy = node.kind === 'collapsed-region' || node.kind === 'compact-region';
+      if (boundary) {
+        showRegionMenu(event, boundary.id, boundary.mode);
+        return;
+      }
+      if (proxy) {
         showRegionMenu(event, node.sourceRegionId ?? node.id, node.displayMode);
       } else {
         setMenu(null);
@@ -372,6 +404,7 @@ export function useDiagramInteraction(
 
     onEdgeLabelPointerDown(event, edge, displayPosition) {
       if (event.button !== 0 || !doc || mode !== 'select' || !edge.label) return;
+      if (edge.isRedirected) { event.stopPropagation(); notify('展開區域後才能編輯原始連線標籤。'); return; }
       event.stopPropagation();
       focusCanvas();
       const transform = edge.coordinateTransform ?? { scale: 1, x: 0, y: 0 };
@@ -423,8 +456,8 @@ export function useDiagramInteraction(
     }
     const targetMode = modeByAction[action];
     if (targetMode) {
-      setDoc(backend.setRegionDisplayMode(doc, menu.regionId, targetMode));
-      setDisplayOverrides((current) => ({ ...current, [menu.regionId]: targetMode }));
+      const region = doc.regions.find((item) => item.id === menu.regionId);
+      if (region) setDisplayOverrides((current) => ({ ...current, [region.id]: targetMode }));
     }
     setSelection(null);
     setMode('select');

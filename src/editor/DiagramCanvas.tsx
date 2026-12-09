@@ -26,6 +26,8 @@ export interface DiagramCanvasProps {
   svgRef?: Ref<SVGSVGElement>;
 }
 
+const markerScaleKey = (scale: number) => scale === 1 ? '1.000' : String(scale);
+
 const classes = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(' ');
 
 /** Parents first, so that nested regions are painted (and right-clicked) on top. */
@@ -70,11 +72,67 @@ export function DiagramCanvas({
   for (const { edge } of edges) {
     const selected = edge.id === (selection?.type === 'edge' ? selection.id : null);
     const scale = edge.coordinateTransform?.scale ?? 1;
-    const key = `${selected ? 'selected' : 'normal'}-${scale.toFixed(3)}`;
+    const key = `${selected ? 'selected' : 'normal'}-${markerScaleKey(scale)}`;
     if (!markerDefinitions.has(key)) markerDefinitions.set(key, { id: `arrow-${key}`, size: 10 * scale, selected });
   }
   const selectedEdge = selection?.type === 'edge' ? edges.find((item) => item.edge.id === selection.id) : undefined;
   const showHandles = mode === 'select' && selectedEdge && !selectedEdge.edge.isRedirected;
+
+  const compactParents = new Map<string, string | null>([
+    ...graph.regions.map((region): [string, string | null] => [region.id, region.parentId]),
+    ...graph.nodes.filter((node) => node.kind === 'compact-region').map((node): [string, string | null] => [node.id, node.regionId]),
+  ]);
+  const compactDepth = (node: VisibleNode) => {
+    let depth = 0;
+    for (let id = node.regionId; id && depth < compactParents.size; id = compactParents.get(id) ?? null) depth++;
+    return depth;
+  };
+  const compactNodes = graph.nodes.filter((node) => node.kind === 'compact-region').sort((a, b) => compactDepth(a) - compactDepth(b));
+  const renderNode = (node: VisibleNode) => {
+    const center = boxCenter(node);
+    const label = node.label ?? node.id;
+    return (
+      <g
+        key={node.id}
+        className={classes(
+          'node',
+          node.kind === 'state' ? 'state' : node.kind,
+          node.isUserCreated && 'user-created',
+          selection?.type === 'node' && selection.id === node.id && 'selected',
+          pendingSource === node.id && 'pending',
+        )}
+        style={{ opacity: node.opacity ?? 1 }}
+        data-node-id={node.id}
+        data-external-state-id={node.external?.originalExternalStateId}
+        data-external-transition-id={node.external?.originalTransitionId}
+        data-internal-endpoint-id={node.external?.internalEndpointId}
+        data-external-direction={node.external?.direction}
+        data-containing-submachine-id={node.external?.containingSubmachineId}
+        onPointerDown={(event) => handlers.onNodePointerDown(event, node)}
+        onContextMenu={(event) => handlers.onNodeContextMenu(event, node)}
+      >
+        <title>{node.external ? `${label} [${node.external.originalExternalStateId}] · ${node.external.direction} · ${node.external.originalTransitionId} → internal endpoint ${node.external.internalEndpointId}` : `${label} (${Math.round(node.x)}, ${Math.round(node.y)})`}</title>
+        {node.kind === 'boundary-proxy' ? null : node.kind === 'collapsed-region' || node.kind === 'compact-region' ? (
+          <>
+            <rect className="submachine-proxy" x={node.x} y={node.y} width={node.width} height={node.height} rx={8 * (node.coordinateTransform?.scale ?? 1)} strokeWidth={3 * (node.coordinateTransform?.scale ?? 1)} />
+            {node.kind === 'collapsed-region' && <text className="expand-icon" x={center.x - node.width / 2 + 12 * (node.coordinateTransform?.scale ?? 1)} y={center.y - 12 * (node.coordinateTransform?.scale ?? 1)} fontSize={16 * (node.coordinateTransform?.scale ?? 1)}>
+              ⊕
+            </text>}
+            <text x={center.x} y={node.kind === 'compact-region' ? node.y - 7 * (node.coordinateTransform?.scale ?? 1) : center.y + 5 * (node.coordinateTransform?.scale ?? 1)} fontSize={13 * (node.coordinateTransform?.scale ?? 1)}>
+              {label}
+            </text>
+          </>
+        ) : (
+          <>
+            <rect className={node.kind === 'external-placeholder' ? 'placeholder-box' : undefined} x={node.x} y={node.y} width={node.width} height={node.height} rx={8 * (node.coordinateTransform?.scale ?? 1)} strokeWidth={(selection?.type === 'node' && selection.id === node.id || pendingSource === node.id ? 3 : 1.5) * (node.coordinateTransform?.scale ?? 1)} />
+            <text x={center.x} y={center.y} fontSize={13 * (node.coordinateTransform?.scale ?? 1)}>
+              {label}
+            </text>
+          </>
+        )}
+      </g>
+    );
+  };
 
   return (
     <svg
@@ -88,6 +146,8 @@ export function DiagramCanvas({
         {[...markerDefinitions.values()].map((marker) => <ArrowHead key={marker.id} {...marker} />)}
       </defs>
       <g transform={`translate(${viewport.x} ${viewport.y}) scale(${viewport.scale})`}>
+        {/* Compact enclosures must be behind their internal edges and nodes. */}
+        {compactNodes.map(renderNode)}
         {outermostFirst(graph.regions).map((region) => (
           <g
             key={region.id}
@@ -124,13 +184,17 @@ export function DiagramCanvas({
           const selected = edge.id === selectedEdge?.edge.id;
           const path = polylinePath(points);
           const transformScale = edge.coordinateTransform?.scale ?? 1;
-          const markerKey = `${selected ? 'selected' : 'normal'}-${transformScale.toFixed(3)}`;
+          const markerKey = `${selected ? 'selected' : 'normal'}-${markerScaleKey(transformScale)}`;
           return (
             <g
               key={edge.id}
               className={classes('edge', selected && 'selected', edge.isRedirected && 'redirected', edge.isPeripheral && 'peripheral')}
               style={{ opacity: edge.opacity ?? 1 }}
               data-edge-id={edge.id}
+              data-original-source={edge.originalSource}
+              data-original-target={edge.originalTarget}
+              data-display-source={edge.displaySource}
+              data-display-target={edge.displayTarget}
               onPointerDown={(event) => handlers.onEdgePointerDown(event, edge)}
               onDoubleClick={(event) => handlers.onEdgeDoubleClick(event, edge)}
             >
@@ -138,65 +202,27 @@ export function DiagramCanvas({
               <path className="edge-line" d={path} strokeWidth={(selected ? 2.5 : 1.5) * transformScale} markerEnd={`url(#arrow-${markerKey})`} />
               {/* Wide invisible stroke so thin lines are easy to hit at any zoom. */}
               <path className="edge-hit" d={path} strokeWidth={14 / viewport.scale} />
-              {edge.label && (() => {
-                const labelPosition = edge.labelPosition ?? polylineMidpoint(points);
-                return (
-                  <text
-                    className="edge-label"
-                    x={labelPosition.x}
-                    y={labelPosition.y - 6 * transformScale}
-                    fontSize={12 * transformScale}
-                    strokeWidth={4 * transformScale}
-                    onPointerDown={(event) => handlers.onEdgeLabelPointerDown(event, edge, labelPosition)}
-                  >
-                    {edge.label}
-                  </text>
-                );
-              })()}
+
             </g>
           );
         })}
 
-        {graph.nodes.map((node) => {
-          const center = boxCenter(node);
-          const label = node.label ?? node.id;
-          return (
-            <g
-              key={node.id}
-              className={classes(
-                'node',
-                node.kind === 'state' ? 'state' : node.kind,
-                node.isUserCreated && 'user-created',
-                selection?.type === 'node' && selection.id === node.id && 'selected',
-                pendingSource === node.id && 'pending',
-              )}
-              style={{ opacity: node.opacity ?? 1 }}
-              data-node-id={node.id}
-              onPointerDown={(event) => handlers.onNodePointerDown(event, node)}
-              onContextMenu={(event) => handlers.onNodeContextMenu(event, node)}
-            >
-              <title>{`${label} (${Math.round(node.x)}, ${Math.round(node.y)})`}</title>
-              {node.kind === 'boundary-proxy' ? null : node.kind === 'collapsed-region' || node.kind === 'compact-region' ? (
-                <>
-                  <rect className="submachine-proxy" x={node.x} y={node.y} width={node.width} height={node.height} rx={8 * (node.coordinateTransform?.scale ?? 1)} strokeWidth={3 * (node.coordinateTransform?.scale ?? 1)} />
-                  <text className="expand-icon" x={center.x - node.width / 2 + 12 * (node.coordinateTransform?.scale ?? 1)} y={center.y - 12 * (node.coordinateTransform?.scale ?? 1)} fontSize={16 * (node.coordinateTransform?.scale ?? 1)}>
-                    ⊕
-                  </text>
-                  <text x={center.x} y={center.y + 5 * (node.coordinateTransform?.scale ?? 1)} fontSize={13 * (node.coordinateTransform?.scale ?? 1)}>
-                    {label}
-                  </text>
-                </>
-              ) : (
-                <>
-                  <rect className={node.kind === 'external-placeholder' ? 'placeholder-box' : undefined} x={node.x} y={node.y} width={node.width} height={node.height} rx={8 * (node.coordinateTransform?.scale ?? 1)} strokeWidth={(selection?.type === 'node' && selection.id === node.id || pendingSource === node.id ? 3 : 1.5) * (node.coordinateTransform?.scale ?? 1)} />
-                  <text x={center.x} y={center.y} fontSize={13 * (node.coordinateTransform?.scale ?? 1)}>
-                    {label}
-                  </text>
-                </>
-              )}
-            </g>
-          );
-        })}
+        {/* A separate label layer prevents later transparent edge-hit paths from stealing drags. */}
+        <g className="edge-label-layer">
+          {edges.map(({ edge, points }) => {
+            if (!edge.label) return null;
+            const transformScale = edge.coordinateTransform?.scale ?? 1;
+            const labelPosition = edge.labelPosition ?? polylineMidpoint(points);
+            return <text key={edge.id} data-edge-label-id={edge.id} className="edge-label"
+              x={labelPosition.x} y={labelPosition.y - 6 * transformScale}
+              fontSize={12 * transformScale} strokeWidth={4 * transformScale}
+              opacity={edge.opacity ?? 1} pointerEvents="bounding-box"
+              onPointerDown={(event) => handlers.onEdgeLabelPointerDown(event, edge, labelPosition)}
+              onDoubleClick={(event) => handlers.onEdgeDoubleClick(event, edge)}>{edge.label}</text>;
+          })}
+        </g>
+
+        {graph.nodes.filter((node) => node.kind !== 'compact-region').map(renderNode)}
 
         {showHandles &&
           selectedEdge.waypoints.map((point, index) => (

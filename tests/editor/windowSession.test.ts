@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { documentForSave, makeSubmachineWindowUrl, persistSharedDocument, persistWindowView, readWindowBootstrap, VIEW_STORAGE_PREFIX, DOCUMENT_STORAGE_PREFIX, type KeyValueStorage } from '../../src/editor/windowSession';
+import { exportDocument, loadSavedDocument } from '../../src/model/serialization';
 import { sampleDoc } from './sampleDoc';
 
 class MemoryStorage implements KeyValueStorage {
@@ -35,7 +36,7 @@ describe('window session contracts', () => {
   it('ignores malformed stored documents and invalid per-window viewport values', () => {
     const storage = new MemoryStorage();
     storage.setItem(`${DOCUMENT_STORAGE_PREFIX}damaged`, '{not-json');
-    storage.setItem(`${VIEW_STORAGE_PREFIX}damaged:view`, JSON.stringify({ viewport: { x: 0, y: 0, scale: 99 }, hierarchyDepth: 2, showExternalConnections: true, displayOverrides: {} }));
+    storage.setItem(`${VIEW_STORAGE_PREFIX}damaged:view`, JSON.stringify({ viewport: { x: 0, y: 0, scale: 99999 }, hierarchyDepth: 2, showExternalConnections: true, displayOverrides: {} }));
     const bootstrap = readWindowBootstrap('?smdDoc=damaged&smdView=view', storage);
     expect(bootstrap.document).toBeNull();
     expect(bootstrap.view.viewport.scale).toBe(1);
@@ -48,4 +49,17 @@ describe('window session contracts', () => {
     expect(saved.edges).toEqual(doc.edges);
     expect(saved.nodes).toEqual(doc.nodes);
   });
+});
+
+
+it('round-trips an active view and deep zoom without resetting the viewport', () => {
+  const view = { viewport: { x: -120, y: 90, scale: 256 }, hierarchyDepth: 2 as const, showExternalConnections: false, displayOverrides: { work: 'compact' as const } };
+  const saved = documentForSave(sampleDoc(), { 'original-window': view }, 'original-window');
+  const loaded = loadSavedDocument(exportDocument(saved));
+  expect(loaded.presentation?.activeViewId).toBe('original-window');
+  expect(loaded.presentation?.views['original-window']).toEqual(view);
+  const storage = new MemoryStorage();
+  persistSharedDocument(storage, 'doc', loaded);
+  persistWindowView(storage, 'doc', 'original-window', view);
+  expect(readWindowBootstrap('?smdDoc=doc&smdView=original-window', storage).view).toEqual(view);
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { exportDocument, loadSavedDocument } from '../../src/model/serialization';
 import { projectVisibleGraph } from '../../src/model/visibleProjection';
-import { captureLocalLayouts, moveEdgeLabel, setRegionDisplayMode } from '../../src/model/graphModel';
+import { captureLocalLayouts, moveEdgeLabel, moveNode, setRegionDisplayMode } from '../../src/model/graphModel';
 import type { StateMachineDocument } from '../../src/types/graph';
 
 function fixture(): StateMachineDocument {
@@ -128,5 +128,61 @@ describe('hierarchical presentation projection', () => {
       source: 'deep-a', target: 'deep-b', labelPosition: { x: 540, y: 180 },
     });
     expect(original.edges.find((edge) => edge.id === 'internal')?.labelPosition).toBeUndefined();
+  });
+});
+
+
+describe('navigation regressions', () => {
+  it('keeps individual window mode overrides independent and does not change the document', () => {
+    const doc = fixture();
+    const before = structuredClone(doc);
+    const first = projectVisibleGraph(doc, { hierarchyDepth: 3, displayOverrides: { inner: 'hidden' } });
+    const second = projectVisibleGraph(doc, { hierarchyDepth: 3, displayOverrides: { inner: 'expanded' } });
+    expect(first.nodes.some((node) => node.id === 'deep-a')).toBe(false);
+    expect(second.nodes.some((node) => node.id === 'deep-a')).toBe(true);
+    expect(doc).toEqual(before);
+  });
+
+  it('allows dragging a proxy produced only by depth without changing the saved expanded bounds', () => {
+    const doc = fixture();
+    const before = doc.regions.find((region) => region.id === 'outer')!;
+    const moved = moveNode(doc, 'outer', 50, 60);
+    const proxy = projectVisibleGraph(moved, { hierarchyDepth: 1 }).nodes.find((node) => node.id === 'outer');
+    expect(proxy).toMatchObject({ x: 50, y: 60, width: 120, height: 50 });
+    const expanded = projectVisibleGraph(moved, { hierarchyDepth: 3 });
+    expect(expanded.regions.find((region) => region.id === 'outer')).toMatchObject({ x: before.x, y: before.y, width: before.width, height: before.height });
+    expect(moved.nodes).toEqual(doc.nodes);
+    expect(moved.edges).toEqual(doc.edges);
+  });
+
+  it('routes crossings to the outermost compact barrier and transforms hidden boundary proxies', () => {
+    const doc = fixture();
+    const projected = projectVisibleGraph(doc, { hierarchyDepth: 3, displayOverrides: { outer: 'compact', inner: 'hidden' } });
+    expect(projected.edges.find((edge) => edge.id === 'in-2')).toMatchObject({ originalTarget: 'deep-a', displayTarget: 'outer' });
+    const hidden = projected.nodes.find((node) => node.id === 'inner')!;
+    const compact = projected.nodes.find((node) => node.id === 'outer')!;
+    expect(hidden.kind).toBe('boundary-proxy');
+    expect(hidden.x).toBeGreaterThanOrEqual(compact.x);
+    expect(hidden.x + hidden.width).toBeLessThanOrEqual(compact.x + compact.width);
+  });
+
+  it('keeps doubly compacted nodes inside their own proxy and preserves model geometry', () => {
+    const doc = fixture();
+    const before = structuredClone(doc);
+    const projected = projectVisibleGraph(doc, { hierarchyDepth: 3, displayOverrides: { outer: 'compact', inner: 'compact' } });
+    const child = projected.nodes.find((node) => node.id === 'deep-a')!;
+    const proxy = projected.nodes.find((node) => node.id === 'inner')!;
+    expect(child.x).toBeGreaterThanOrEqual(proxy.x);
+    expect(child.y).toBeGreaterThanOrEqual(proxy.y);
+    expect(child.x + child.width).toBeLessThanOrEqual(proxy.x + proxy.width);
+    expect(child.y + child.height).toBeLessThanOrEqual(proxy.y + proxy.height);
+    expect(doc).toEqual(before);
+  });
+
+  it('never applies a saved internal label position to a redirected crossing', () => {
+    const doc = moveEdgeLabel(fixture(), 'in-2', { x: 9999, y: 9999 });
+    const projected = projectVisibleGraph(doc, { hierarchyDepth: 1 });
+    expect(projected.edges.find((edge) => edge.id === 'in-2')?.labelPosition).toBeUndefined();
+    expect(doc.edges.find((edge) => edge.id === 'in-2')?.labelPosition).toEqual({ x: 9999, y: 9999 });
   });
 });

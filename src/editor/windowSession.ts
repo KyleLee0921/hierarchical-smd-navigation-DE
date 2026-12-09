@@ -1,3 +1,4 @@
+import { MAX_DIAGRAM_ZOOM } from '../types/graph';
 import type { DiagramViewState, StateMachineDocument } from '../types/graph';
 import { exportDocument, loadSavedDocument } from '../model/serialization';
 
@@ -38,7 +39,7 @@ export function parseStoredView(raw: unknown, document: StateMachineDocument | n
   if (!viewport || typeof viewport !== 'object') return null;
   const box = viewport as Record<string, unknown>;
   if (![box.x, box.y, box.scale].every((part) => typeof part === 'number' && Number.isFinite(part))) return null;
-  if ((box.scale as number) <= 0 || (box.scale as number) > 4) return null;
+  if ((box.scale as number) <= 0 || (box.scale as number) > MAX_DIAGRAM_ZOOM) return null;
   if (![1, 2, 3].includes(value.hierarchyDepth as number) || typeof value.showExternalConnections !== 'boolean') return null;
   if (!value.displayOverrides || typeof value.displayOverrides !== 'object' || Array.isArray(value.displayOverrides)) return null;
   const validIds = new Set(document?.regions.flatMap((region) => [region.id, region.submachineId ?? region.id]) ?? []);
@@ -105,12 +106,13 @@ export function makeSubmachineWindowUrl(currentHref: string, sessionId: string, 
   return url.toString();
 }
 
-export function documentForSave(document: StateMachineDocument, views: Record<string, DiagramViewState>): StateMachineDocument {
+export function documentForSave(document: StateMachineDocument, views: Record<string, DiagramViewState>, activeViewId?: string): StateMachineDocument {
   return {
     ...document,
     presentation: {
       version: 1,
       views: { ...(document.presentation?.views ?? {}), ...views },
+      ...(activeViewId ? { activeViewId } : {}),
     },
   };
 }

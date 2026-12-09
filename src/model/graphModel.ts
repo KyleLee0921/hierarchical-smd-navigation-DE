@@ -37,6 +37,7 @@ function cloneDocument(doc: StateMachineDocument): StateMachineDocument {
     })),
     presentation: doc.presentation ? {
       version: 1,
+      ...(doc.presentation.activeViewId ? { activeViewId: doc.presentation.activeViewId } : {}),
       views: Object.fromEntries(Object.entries(doc.presentation.views).map(([id, view]) => [id, {
         ...view,
         viewport: { ...view.viewport },
@@ -116,7 +117,7 @@ export function moveNode(
     return captureLocalLayouts(next);
   }
 
-  const collapsedRegion = next.regions.find((r) => r.id === nodeId && ['collapsed', 'compact'].includes(getRegionDisplayMode(r)));
+  const collapsedRegion = next.regions.find((r) => r.id === nodeId);
   if (collapsedRegion) {
     collapsedRegion.collapsedPosition = {
       x: x + DEFAULT_SUBMACHINE_WIDTH / 2,
@@ -128,7 +129,7 @@ export function moveNode(
       width: DEFAULT_SUBMACHINE_WIDTH,
       height: DEFAULT_SUBMACHINE_HEIGHT,
     });
-    return next;
+    return captureLocalLayouts(next);
   }
 
   throw new Error(`Node not found: ${nodeId}`);

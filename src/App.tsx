@@ -12,6 +12,7 @@ import {
 import { useDiagramInteraction } from './editor/useDiagramInteraction';
 import {
   documentForSave,
+  defaultView,
   makeSubmachineWindowUrl,
   parseStoredView,
   persistSharedDocument,
@@ -42,7 +43,7 @@ export function App() {
     if (doc) setDoc(doc);
     const viewId = `view-${globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36)}`;
     const url = makeSubmachineWindowUrl(window.location.href, bootstrap.sessionId, viewId, regionId);
-    window.open(url, '_blank', 'noopener,noreferrer');
+    window.open(url, '_blank', 'popup,width=1100,height=780,noopener,noreferrer');
   }, [bootstrap.sessionId, doc, setDoc]);
   const editor = useDiagramInteraction(doc, setDoc, notify, {
     initialView: bootstrap.view,
@@ -50,6 +51,13 @@ export function App() {
     persistView,
     onOpenSubmachine: openSubmachine,
   });
+  const fitNewWindow = useRef(Boolean(bootstrap.focusedSubmachineId && bootstrap.document && !window.localStorage.getItem(`${VIEW_STORAGE_PREFIX}${bootstrap.sessionId}:${bootstrap.viewId}`)));
+  useEffect(() => {
+    if (fitNewWindow.current && doc) {
+      fitNewWindow.current = false;
+      editor.fitToView(doc, bootstrap.view);
+    }
+  }, [doc, editor.fitToView, bootstrap.view]);
   const lastMetrics = useRef<LayoutMetrics | null>(null);
   // Defer O(E^2) metric recomputation while actively dragging so large graphs stay responsive.
   const metrics = useMemo(() => {
@@ -74,9 +82,13 @@ export function App() {
       setDoc(opened.doc);
       setComparison(opened.comparison);
       editor.reset();
-      const savedView = opened.doc.presentation?.views[bootstrap.viewId];
-      editor.setViewState(savedView ?? bootstrap.view);
-      if (!savedView) editor.fitToView(opened.doc);
+      const presentation = opened.doc.presentation;
+      const savedView = presentation?.views[bootstrap.viewId]
+        ?? (presentation?.activeViewId ? presentation.views[presentation.activeViewId] : undefined)
+        ?? (presentation ? Object.values(presentation.views)[0] : undefined);
+      const nextView = savedView ?? defaultView();
+      editor.setViewState(nextView);
+      if (!savedView) editor.fitToView(opened.doc, nextView);
       notify(opened.notice ?? `${action}完成。`);
     } catch (error) {
       fail(action, error);
@@ -116,7 +128,7 @@ export function App() {
       } catch { /* Ignore malformed preferences from another window. */ }
     }
     otherViews[bootstrap.viewId] = editor.viewState;
-    const saved = documentForSave(doc, otherViews);
+    const saved = documentForSave(doc, otherViews, bootstrap.viewId);
     const url = URL.createObjectURL(new Blob([backend.exportDocument(saved)], { type: 'application/json' }));
     const link = document.createElement('a');
     link.href = url;

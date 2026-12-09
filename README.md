@@ -32,7 +32,7 @@ Vite prints the local URL (normally `http://localhost:5173`). Use the toolbar to
 - **Expand Compactly**: available from a collapsed proxy. It scales existing nested diagram geometry into the proxy; **Expand Submachine** restores full-size display. Switching modes never runs layout.
 - **Open in New Window**: opens the selected submachine in the same app with the same document identity. Each window keeps its own zoom, pan, hierarchy depth, focus, and external-connection setting. Browser `localStorage` shares the document snapshot; live concurrent editing/conflict resolution is not implemented.
 - In a focused submachine window, **Show/Hide External Connections** toggles navigation placeholders. Placeholder metadata identifies the real outside state, transition, internal endpoint, direction, and containing submachine; placeholders are not behavioral states.
-- **Mouse wheel** zooms continuously at the pointer. **Ctrl + Plus / Ctrl + Minus** zoom at the canvas center when the canvas has focus.
+- **Mouse wheel** zooms continuously at the pointer, up to 4096× for deeply compacted views. **Ctrl + Plus / Ctrl + Minus** zoom at the canvas center when the canvas has focus.
 - Drag a blank canvas area to pan. Drag a state to move it. Drag an edge label to move its presentation position. These operations use viewport and compact-transform coordinates.
 - Focus the canvas and press **1**, **2**, or **3** to display the top-level view, one additional submachine level, or two additional levels. Toolbar buttons provide the same setting. These keys do not act while editing text or when the canvas is not focused.
 
@@ -52,7 +52,7 @@ The existing renderer and layout engine remain in use. New behavior is separated
 
 `StateMachineDocument.nodes`, `edges`, and region parent links remain the behavioral graph. A `RegionNode` retains stable `id` and `submachineId`, `parentId`, original bounds, `displayMode`, and a versioned `localLayout`. `TransitionEdge.source` and `.target` remain the original endpoint IDs; `labelPosition` and waypoints are presentation geometry. `VisibleGraph` is derived and may contain collapsed or boundary proxies. External placeholders exist only in a focused window's projection.
 
-`DiagramViewState` stores a window's viewport (`x`, `y`, `scale`), hierarchy depth, focused submachine, external connection visibility, and per-view display overrides. Save files keep the existing `schemaVersion: "1.0"` and add optional `presentation.version: 1` with independent views. Older files without these additive fields load with defaults; saved geometry is not auto-laid out on load. Browser windows share the model using a document session key and store view settings separately.
+`DiagramViewState` stores a window's viewport (`x`, `y`, `scale`), hierarchy depth, focused submachine, external connection visibility, and per-view display overrides. Save files keep the existing `schemaVersion: "1.0"` and add optional `presentation.version: 1` with independent views. An optional `presentation.activeViewId` identifies the exporting view so a fresh window restores the saved viewport, hierarchy depth, and display choices. Display overrides are window-local, while the behavioral document is shared. Older files without these additive fields load with defaults; saved geometry is not auto-laid out on load. Browser windows share the model using a document session key and store view settings separately.
 
 Compact mode intentionally uses a reversible `compact` display mode rather than adding a second nested graph. Its menu provides full Expand and Collapse to restore a normal view. Existing dimensions/coordinates and transition semantics are never rewritten by projection, zoom, pan, or display-mode changes.
 
@@ -62,14 +62,15 @@ Compact mode intentionally uses a reversible `compact` display mode rather than 
 npm run typecheck
 npm test
 npm run build
+npm run test:e2e
 py scripts/run_checks.py
 ```
 
-Model and integration tests run with Vitest. `tests/model/hierarchicalDisplay.test.ts` covers multi-boundary transitions, mode reversibility, endpoint/model invariants, compact transforms, and depth levels. `tests/editor/windowSession.test.ts` covers shared document identity, separate views, submachine URL creation, and saved view contracts. `fixtures/hierarchical-navigation-3-level.json` is a manual three-level scenario with multiple incoming and outgoing transitions. See [`docs/acceptance-matrix.md`](docs/acceptance-matrix.md) for a requirement-by-requirement evidence record.
+Model and integration tests run with Vitest. `e2e/navigation.spec.ts` contains four Playwright flows; run `npm run test:e2e` to exercise real browser interactions. On Windows the default browser channel is installed Microsoft Edge. Other systems default to Playwright Chromium (install it with `npx playwright install chromium` if necessary); `PLAYWRIGHT_CHANNEL` can select an installed channel. The test server uses port 4179 exclusively, so an unrelated Vite development server cannot be mistaken for the tested commit. `tests/model/hierarchicalDisplay.test.ts` covers multi-boundary transitions, mode reversibility, endpoint/model invariants, compact transforms, and depth levels. `tests/editor/windowSession.test.ts` covers shared document identity, separate views, submachine URL creation, and saved view contracts. `fixtures/hierarchical-navigation-3-level.json` is a three-level scenario with multiple incoming and outgoing transitions. See [`docs/acceptance-matrix.md`](docs/acceptance-matrix.md) for the requirement-to-test evidence record.
 
 ## Known limits and review items
 
-- The repo currently has no browser automation dependency or browser-control tool. React interaction flows such as wheel/key events, context menu hit-testing in a real browser, popup permissions, and actual two-window behavior require manual browser acceptance; they are not claimed as browser-tested.
+- The user-provided Windows `py scripts/run_checks.py` log dated 2026-12-09 records a passing TypeScript check, 106/106 Vitest cases, a successful production build and 4/4 Playwright flows, including real multi-window navigation. All 28 mapped acceptance operations have passing automated evidence. Independent review and cross-group integration remain outstanding; the log does not identify a Git commit. See the acceptance matrix for evidence and limitations.
 - Secondary windows use same-origin browser `localStorage` and receive document storage events. Concurrent edits can overwrite one another; conflict resolution and real-time collaboration are outside this task.
 - External transition placeholders are a navigation aid, not executable states or a replacement for actual boundary ports.
 - No Process Algebra parser, behavior semantics, complete editor rewrite, automatic beautification, hierarchy editing, or automatic movement of neighboring states was added.

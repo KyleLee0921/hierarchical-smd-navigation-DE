@@ -1,4 +1,5 @@
 /** Pure drawing geometry: no React, no document mutation. */
+import { MAX_DIAGRAM_ZOOM } from '../types/graph';
 import type { Point, VisibleEdge, VisibleGraph, VisibleNode, VisibleRegion } from '../types/graph';
 
 /** screen = world * scale + (x, y) */
@@ -25,7 +26,7 @@ export interface DrawnEdge {
 
 const MIN_SCALE = 0.2;
 const MIN_FIT_SCALE = 0.02;
-const MAX_SCALE = 4;
+const MAX_SCALE = MAX_DIAGRAM_ZOOM;
 const SELF_LOOP_HEIGHT = 36;
 
 // (x, y) is the top-left corner for state and region bounding boxes.
@@ -78,8 +79,8 @@ export function clipToOutline(node: VisibleNode, toward: Point): Point {
   return ratio >= 1 ? center : { x: center.x + dx * ratio, y: center.y + dy * ratio };
 }
 
-export function selfLoopWaypoints(node: Box): Point[] {
-  const y = node.y - SELF_LOOP_HEIGHT;
+export function selfLoopWaypoints(node: Box, scale = 1): Point[] {
+  const y = node.y - SELF_LOOP_HEIGHT * scale;
   return [
     { x: node.x + node.width * 0.2, y },
     { x: node.x + node.width * 0.8, y },
@@ -112,7 +113,7 @@ function fanOutRedirected(edges: VisibleEdge[], nodes: Map<string, VisibleNode>)
     const [a, b] = (JSON.parse(key) as string[]).map((id) => nodes.get(id));
     if (group.length < 2 || !a || !b) continue;
     group.forEach((edge, i) => {
-      const offset = (i - (group.length - 1) / 2) * LANE_SPACING;
+      const offset = (i - (group.length - 1) / 2) * LANE_SPACING * (edge.coordinateTransform?.scale ?? 1);
       bends.set(edge.id, bentMidpoint(boxCenter(a), boxCenter(b), offset));
     });
   }
@@ -127,7 +128,7 @@ export function drawEdges(graph: VisibleGraph): DrawnEdge[] {
     const target = nodes.get(edge.displayTarget);
     if (!source || !target) return [];
     const waypoints =
-      edge.waypoints.length === 0 && source === target ? selfLoopWaypoints(source) : edge.waypoints;
+      edge.waypoints.length === 0 && source === target ? selfLoopWaypoints(source, edge.coordinateTransform?.scale ?? source.coordinateTransform?.scale ?? 1) : edge.waypoints;
     const laneBend = laneBends.get(edge.id);
     const path = laneBend ? [laneBend] : waypoints;
     const start = clipToOutline(source, path[0] ?? boxCenter(target));
@@ -174,21 +175,26 @@ export function polylineMidpoint(points: Point[]): Point {
   return { ...points[points.length - 1] };
 }
 
+/** Distance to the rectangular outline, including points just outside it. */
+export function distanceToBoxBoundary(box: Box, point: Point): number {
+  const topLeft = { x: box.x, y: box.y };
+  const topRight = { x: box.x + box.width, y: box.y };
+  const bottomRight = { x: box.x + box.width, y: box.y + box.height };
+  const bottomLeft = { x: box.x, y: box.y + box.height };
+  return Math.min(
+    distanceToSegment(point, topLeft, topRight),
+    distanceToSegment(point, topRight, bottomRight),
+    distanceToSegment(point, bottomRight, bottomLeft),
+    distanceToSegment(point, bottomLeft, topLeft),
+  );
+}
+
 export function nearestRegionBoundary(regions: VisibleRegion[], point: Point, tolerance: number): VisibleRegion | null {
   let nearest: VisibleRegion | null = null;
   let nearestDistance = tolerance;
   for (const region of regions) {
     if (region.displayMode === 'compact' || region.displayMode === 'collapsed') continue;
-    const topLeft = { x: region.x, y: region.y };
-    const topRight = { x: region.x + region.width, y: region.y };
-    const bottomRight = { x: region.x + region.width, y: region.y + region.height };
-    const bottomLeft = { x: region.x, y: region.y + region.height };
-    const distance = Math.min(
-      distanceToSegment(point, topLeft, topRight),
-      distanceToSegment(point, topRight, bottomRight),
-      distanceToSegment(point, bottomRight, bottomLeft),
-      distanceToSegment(point, bottomLeft, topLeft),
-    );
+    const distance = distanceToBoxBoundary(region, point);
     if (distance < nearestDistance) {
       nearest = region;
       nearestDistance = distance;

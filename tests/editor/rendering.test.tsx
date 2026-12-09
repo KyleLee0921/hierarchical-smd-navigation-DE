@@ -60,6 +60,14 @@ describe('DiagramCanvas', () => {
     expect(html).toContain('markerWidth="2.8000000000000003"');
   });
 
+  it('paints compact enclosures below internal edge paths, and all hit paths below draggable labels', () => {
+    const compact = backend.setRegionDisplayMode(sampleDoc(), 'work', 'compact');
+    compact.edges.find((edge) => edge.id === 'inner')!.label = 'internal';
+    const html = draw(compact);
+    expect(html.indexOf('data-node-id="work"')).toBeLessThan(html.indexOf('data-edge-id="inner"'));
+    expect(html.lastIndexOf('class="edge-hit"')).toBeLessThan(html.indexOf('data-edge-label-id="inner"'));
+  });
+
   it('offers bend handles for a selected edge, but not for a redirected one', () => {
     const selection: Selection = { type: 'edge', id: 'leave', waypoint: null };
     expect(draw(sampleDoc(), selection)).toContain('class="waypoint"');

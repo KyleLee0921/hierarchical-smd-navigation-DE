@@ -1,3 +1,4 @@
+import { MAX_DIAGRAM_ZOOM } from '../types/graph';
 import type {
   ExternalGraphInput,
   Point,
@@ -58,12 +59,12 @@ function parseLocalLayout(raw: unknown, regionId: string): RegionNode['localLayo
   return { version: 1, nodes: parseBoxes(raw.nodes, 'node'), regions: parseBoxes(raw.regions, 'region'), transitions };
 }
 
-function parsePresentation(raw: unknown, regionIds: Set<string>): PresentationState | undefined {
+function parsePresentation(raw: unknown, regionIds: Set<string>, submachineIds: Set<string>): PresentationState | undefined {
   if (raw === undefined) return undefined;
   if (!isRecord(raw) || raw.version !== 1 || !isRecord(raw.views)) throw new Error('Invalid presentation state');
   const views: Record<string, DiagramViewState> = {};
   for (const [viewId, value] of Object.entries(raw.views)) {
-    if (!isRecord(value) || !isRecord(value.viewport) || !isFiniteNumber(value.viewport.x) || !isFiniteNumber(value.viewport.y) || !isFiniteNumber(value.viewport.scale) || value.viewport.scale <= 0 || value.viewport.scale > 4) {
+    if (!isRecord(value) || !isRecord(value.viewport) || !isFiniteNumber(value.viewport.x) || !isFiniteNumber(value.viewport.y) || !isFiniteNumber(value.viewport.scale) || value.viewport.scale <= 0 || value.viewport.scale > MAX_DIAGRAM_ZOOM) {
       throw new Error(`Invalid viewport for view ${viewId}`);
     }
     if (![1, 2, 3].includes(value.hierarchyDepth as number) || typeof value.showExternalConnections !== 'boolean' || !isRecord(value.displayOverrides)) {
@@ -73,7 +74,7 @@ function parsePresentation(raw: unknown, regionIds: Set<string>): PresentationSt
     if (focusedSubmachineId && !regionIds.has(focusedSubmachineId)) throw new Error(`Unknown focused submachine ${focusedSubmachineId}`);
     const displayOverrides: Record<string, SubmachineDisplayMode> = {};
     for (const [id, mode] of Object.entries(value.displayOverrides)) {
-      if (!regionIds.has(id)) throw new Error(`Unknown submachine override ${id}`);
+      if (!regionIds.has(id) && !submachineIds.has(id)) throw new Error(`Unknown submachine override ${id}`);
       const parsedMode = parseDisplayMode(mode, `view ${viewId}.${id}`);
       if (!parsedMode) throw new Error(`Invalid submachine override ${id}`);
       displayOverrides[id] = parsedMode;
@@ -86,7 +87,7 @@ function parsePresentation(raw: unknown, regionIds: Set<string>): PresentationSt
       displayOverrides,
     };
   }
-  return { version: 1, views };
+  return { version: 1, views, ...(typeof raw.activeViewId === 'string' && Object.hasOwn(views, raw.activeViewId) ? { activeViewId: raw.activeViewId } : {}) };
 }
 
 function assertNoRegionCycles(regions: RegionNode[]): void {
@@ -482,7 +483,7 @@ export function loadSavedDocument(rawJson: string | unknown): StateMachineDocume
     edges,
     regions,
     metadata: isRecord(parsed.metadata) ? { ...parsed.metadata } : undefined,
-    presentation: parsePresentation(parsed.presentation, regionIds),
+    presentation: parsePresentation(parsed.presentation, regionIds, new Set(regions.map((region) => region.submachineId ?? region.id))),
   };
   return regions.every((region) => region.localLayout !== undefined) ? document : captureLocalLayouts(document);
 }

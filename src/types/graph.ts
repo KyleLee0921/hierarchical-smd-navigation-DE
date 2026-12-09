@@ -63,6 +63,9 @@ export interface RegionNode {
   collapsedRadius?: number;
 }
 
+/** Zoom limit allows recursively compacted states to become readable. */
+export const MAX_DIAGRAM_ZOOM = 4096;
+
 export interface DiagramViewport {
   x: number;
   y: number;
@@ -81,6 +84,8 @@ export interface DiagramViewState {
 export interface PresentationState {
   version: 1;
   views: Record<string, DiagramViewState>;
+  /** Window which exported this file; used when opening in a new browser session. */
+  activeViewId?: string;
 }
 
 export interface StateMachineDocument {

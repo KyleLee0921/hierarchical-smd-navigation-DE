@@ -41,7 +41,7 @@ describe('viewport', () => {
     const anchor = { x: 200, y: 100 };
     const zoomed = zoomAt(view, anchor, 2);
     expect(screenToWorld(zoomed, anchor)).toEqual(screenToWorld(view, anchor));
-    expect(zoomAt(view, anchor, 100).scale).toBe(4);
+    expect(zoomAt(view, anchor, 10000).scale).toBe(4096);
     expect(zoomAt(view, anchor, 0.001).scale).toBe(0.2);
   });
 

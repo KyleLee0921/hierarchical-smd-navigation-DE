@@ -15,8 +15,8 @@ const DEFAULT_SUBMACHINE_WIDTH = 120;
 const DEFAULT_SUBMACHINE_HEIGHT = 50;
 
 function modeFor(region: RegionNode, depth: number, options: ProjectionOptions): SubmachineDisplayMode {
-  const override = options.displayOverrides?.[region.submachineId ?? region.id]
-    ?? options.displayOverrides?.[region.id];
+  const override = options.displayOverrides?.[region.id]
+    ?? options.displayOverrides?.[region.submachineId ?? region.id];
   if (override) return override;
   if (options.hierarchyDepth && depth >= options.hierarchyDepth) return 'collapsed';
   return getRegionDisplayMode(region);
@@ -62,10 +62,12 @@ function endpointProxy(
   focus?: string,
 ): string {
   const chain = parentChain(regionId, regions).filter((region) => region.id !== focus);
-  const hidden = chain.filter((region) => ['collapsed', 'hidden'].includes(modes.get(region.id) ?? 'expanded')).at(-1);
-  if (hidden) return hidden.id;
-  const compact = chain.find((region) => modes.get(region.id) === 'compact' && !isInside(otherRegionId, region.id, regions));
-  return compact?.id ?? nodeId;
+  // The outermost visible barrier wins (including compact ancestors of hidden children).
+  const barrier = chain.filter((region) => {
+    const mode = modes.get(region.id);
+    return mode === 'collapsed' || mode === 'hidden' || (mode === 'compact' && !isInside(otherRegionId, region.id, regions));
+  }).at(-1);
+  return barrier?.id ?? nodeId;
 }
 
 function proxyNode(region: RegionNode, mode: 'collapsed' | 'compact'): VisibleNode {
@@ -85,10 +87,10 @@ function proxyNode(region: RegionNode, mode: 'collapsed' | 'compact'): VisibleNo
 }
 
 function compactTransform(source: VisibleRegion, target: VisibleNode) {
-  const pad = 4;
-  const scale = Math.max(0.001, Math.min(
-    Math.max(1, target.width - pad * 2) / Math.max(1, source.width),
-    Math.max(1, target.height - pad * 2) / Math.max(1, source.height),
+  const pad = 4 * (target.coordinateTransform?.scale ?? 1);
+  const scale = Math.max(Number.EPSILON, Math.min(
+    Math.max(Number.EPSILON, target.width - pad * 2) / Math.max(Number.EPSILON, source.width),
+    Math.max(Number.EPSILON, target.height - pad * 2) / Math.max(Number.EPSILON, source.height),
   ));
   return {
     scale,
@@ -118,7 +120,7 @@ function projectCompactContents(
     const transformPoint = (point: Point): Point => ({ x: point.x * matrix.scale + matrix.x, y: point.y * matrix.scale + matrix.y });
 
     for (const node of graph.nodes) {
-      if (node.id !== region.id && node.kind !== 'boundary-proxy' && isInside(node.regionId, region.id, regions)) {
+      if (node.id !== region.id && isInside(node.regionId, region.id, regions)) {
         const topLeft = transformPoint(node);
         node.x = topLeft.x;
         node.y = topLeft.y;
@@ -257,7 +259,7 @@ export function projectVisibleGraph(doc: StateMachineDocument, options: Projecti
     const mode = modes.get(region.id) ?? 'expanded';
     // Fade the enclosed diagram, while keeping its own solid boundary legible.
     const opacity = fadeOpacity(region.parentId, regionMap, modes, focus);
-    if (mode === 'collapsed' || mode === 'compact') visibleNodes.push(proxyNode(region, mode));
+    if (mode === 'collapsed' || mode === 'compact') visibleNodes.push({ ...proxyNode(region, mode), opacity });
     if (mode !== 'collapsed') visibleRegions.push({
       id: region.id,
       label: region.label ?? region.submachineId ?? region.id,
@@ -320,7 +322,7 @@ export function projectVisibleGraph(doc: StateMachineDocument, options: Projecti
       displaySource,
       displayTarget,
       label: edge.label,
-      labelPosition: edge.labelPosition ? { ...edge.labelPosition } : undefined,
+      labelPosition: displaySource === edge.source && displayTarget === edge.target && edge.labelPosition ? { ...edge.labelPosition } : undefined,
       waypoints: displaySource === edge.source && displayTarget === edge.target
         ? edge.waypoints.map((point) => ({ ...point }))
         : [],
