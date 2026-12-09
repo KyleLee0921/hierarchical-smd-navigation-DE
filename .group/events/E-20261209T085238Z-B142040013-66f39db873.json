@@ -1,0 +1,68 @@
+{
+  "protocol_version": "0.1",
+  "event_id": "E-20261209T085238Z-B142040013-66f39db873",
+  "event_type": "change_published",
+  "group_id": "DE",
+  "person_id": "B142040013",
+  "created_at": "2026-12-09T08:52:38.550937Z",
+  "related_events": [],
+  "change_id": "C-B142040013-b0886f75e8",
+  "branch": "people/B142040013/hierarchical-navigation",
+  "commit": "e98c0bfff59f2d7076f438eb38f595da533ccdfb",
+  "summary": "Implement hierarchical state machine navigation, recursive display, viewport controls, multi-window navigation, and persistence for Groups D&E Task 2",
+  "base_commit": "2c947e027e54e7aeac191015fac66d3db57edcb9",
+  "files_changed": [
+    "README.md",
+    "docs/acceptance-matrix.md",
+    "fixtures/hierarchical-navigation-3-level.json",
+    "src/App.tsx",
+    "src/editor/DiagramCanvas.tsx",
+    "src/editor/backend.ts",
+    "src/editor/geometry.ts",
+    "src/editor/session.ts",
+    "src/editor/useDiagramInteraction.ts",
+    "src/editor/windowSession.ts",
+    "src/index.css",
+    "src/metrics/metrics.ts",
+    "src/model/graphModel.ts",
+    "src/model/index.ts",
+    "src/model/serialization.ts",
+    "src/model/visibleProjection.ts",
+    "src/types/graph.ts",
+    "src/ui/Toolbar.tsx",
+    "tests/editor/geometry.test.ts",
+    "tests/editor/rendering.test.tsx",
+    "tests/editor/windowSession.test.ts",
+    "tests/integration/endToEnd.test.ts",
+    "tests/model/hierarchicalDisplay.test.ts",
+    "tests/model/model.test.ts"
+  ],
+  "interface_changes": [
+    "Additive document and view contracts: RegionNode submachineId/displayMode/localLayout, TransitionEdge labelPosition, PresentationState and DiagramViewState; projectVisibleGraph accepts ProjectionOptions."
+  ],
+  "tests_run": [
+    "[\"C:\\\\Users\\\\Kyle Lee\\\\AppData\\\\Local\\\\Packages\\\\PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0\\\\LocalCache\\\\Local\\\\pipx\\\\pipx\\\\venvs\\\\groupctl\\\\Scripts\\\\python.exe\", \"scripts/run_checks.py\"]"
+  ],
+  "known_issues": [
+    "Browser-level context menu, wheel/key gestures, background pan, popup and two-window flows remain untested; see docs/acceptance-matrix.md. Model and rendering tests are not browser evidence.",
+    "Concurrent edits across separate windows share a localStorage document snapshot with last-write-wins; conflict resolution remains outside the assignment scope.",
+    "The flattened GROUP M export contains no verifiable upstream commit hash or LICENSE/NOTICE file; README records the D&E import commit and attribution limits."
+  ],
+  "proposed_for_integration": false,
+  "validation": {
+    "automated_result": "pass",
+    "results": [
+      {
+        "argv": [
+          "C:\\Users\\Kyle Lee\\AppData\\Local\\Packages\\PythonSoftwareFoundation.Python.3.12_qbz5n2kfra8p0\\LocalCache\\Local\\pipx\\pipx\\venvs\\groupctl\\Scripts\\python.exe",
+          "scripts/run_checks.py"
+        ],
+        "exit_code": 0,
+        "stdout": "[run_checks] Running: C:\\Program Files\\nodejs\\npm.cmd run typecheck\n\n> state-machine-diagram-layout-editor@0.1.0 typecheck\n> tsc --noEmit\n\n[run_checks] Running: C:\\Program Files\\nodejs\\npm.cmd test\n\n> state-machine-diagram-layout-editor@0.1.0 test\n> vitest run\n\n\n RUN  v3.2.7 C:/Users/Kyle Lee/AppData/Local/Temp/groupctl-test-w6w7dtqr/checkout\n\n ✓ tests/model/contract.test.ts (1 test) 11ms\n ✓ tests/editor/geometry.test.ts (10 tests) 27ms\n ✓ tests/editor/windowSession.test.ts (4 tests) 20ms\n ✓ tests/model/hierarchicalDisplay.test.ts (8 tests) 63ms\n ✓ tests/model/model.test.ts (13 tests) 73ms\n ✓ tests/metrics/metrics.test.ts (13 tests) 231ms\n ✓ tests/layout/layout.test.ts (22 tests) 186ms\n ✓ tests/editor/editorActions.test.ts (9 tests) 48ms\n ✓ tests/editor/rendering.test.tsx (6 tests) 109ms\n ✓ tests/integration/endToEnd.test.ts (4 tests) 292ms\n ✓ tests/editor/session.test.ts (8 tests) 308ms\n ✓ tests/editor/openRequests.test.ts (1 test) 5ms\n\n Test Files  12 passed (12)\n      Tests  99 passed (99)\n   Start at  16:52:15\n   Duration  4.99s (transform 3.85s, setup 0ms, collect 11.03s, tests 1.37s, environment 7ms, prepare 9.66s)\n\n[run_checks] Running: C:\\Program Files\\nodejs\\npm.cmd run build\n\n> state-machine-diagram-layout-editor@0.1.0 build\n> tsc --noEmit && vite build\n\nvite v6.4.6 building for production...\ntransforming...\n✓ 56 modules transformed.\nrendering chunks...\ncomputing gzip size...\ndist/index.html                   0.44 kB │ gzip:  0.30 kB\ndist/assets/index-D6KR0AmH.css    3.87 kB │ gzip:  1.41 kB\ndist/assets/index-BlRzlBHi.js   301.66 kB │ gzip: 95.58 kB\n✓ built in 2.62s\n",
+        "stderr": "",
+        "counts": null,
+        "evidence_state": "pass"
+      }
+    ]
+  }
+}

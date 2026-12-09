@@ -1,0 +1,70 @@
+{
+  "protocol_version": "0.1",
+  "event_id": "E-20261209T162458Z-B143245018-2844e229a1",
+  "event_type": "change_published",
+  "group_id": "DE",
+  "person_id": "B143245018",
+  "created_at": "2026-12-09T16:24:58.165860Z",
+  "related_events": [],
+  "change_id": "C-B143245018-5437b001dc",
+  "branch": "people/B143245018/review-and-polish",
+  "commit": "6424ff83fc681651815bd54e64b33572ac028c33",
+  "summary": "Add 'Submachine Display' context menu header and left-click dotted boundary selection with 6px hit tolerance and tests",
+  "base_commit": "2c947e027e54e7aeac191015fac66d3db57edcb9",
+  "files_changed": [
+    ".gitignore",
+    "README.md",
+    "docs/acceptance-matrix.md",
+    "e2e/navigation.spec.ts",
+    "fixtures/hierarchical-navigation-3-level.json",
+    "package-lock.json",
+    "package.json",
+    "playwright.config.ts",
+    "scripts/run_checks.py",
+    "src/App.tsx",
+    "src/editor/DiagramCanvas.tsx",
+    "src/editor/backend.ts",
+    "src/editor/geometry.ts",
+    "src/editor/session.ts",
+    "src/editor/useDiagramInteraction.ts",
+    "src/editor/windowSession.ts",
+    "src/index.css",
+    "src/metrics/metrics.ts",
+    "src/model/graphModel.ts",
+    "src/model/index.ts",
+    "src/model/serialization.ts",
+    "src/model/visibleProjection.ts",
+    "src/types/graph.ts",
+    "src/ui/Toolbar.tsx",
+    "tests/editor/geometry.test.ts",
+    "tests/editor/rendering.test.tsx",
+    "tests/editor/windowSession.test.ts",
+    "tests/integration/endToEnd.test.ts",
+    "tests/model/hierarchicalDisplay.test.ts",
+    "tests/model/model.test.ts"
+  ],
+  "interface_changes": [
+    "Selection union type now includes { type: 'region'; id: string } for boundary selection"
+  ],
+  "tests_run": [
+    "[\"C:\\\\Users\\\\user\\\\pipx\\\\venvs\\\\groupctl\\\\Scripts\\\\python.exe\", \"scripts/run_checks.py\"]"
+  ],
+  "known_issues": [],
+  "proposed_for_integration": true,
+  "validation": {
+    "automated_result": "pass",
+    "results": [
+      {
+        "argv": [
+          "C:\\Users\\user\\pipx\\venvs\\groupctl\\Scripts\\python.exe",
+          "scripts/run_checks.py"
+        ],
+        "exit_code": 0,
+        "stdout": "[run_checks] Running: C:\\Program Files\\nodejs\\npm.cmd run typecheck\n\n> state-machine-diagram-layout-editor@0.1.0 typecheck\n> tsc --noEmit\n\n[run_checks] Running: C:\\Program Files\\nodejs\\npm.cmd test\n\n> state-machine-diagram-layout-editor@0.1.0 test\n> vitest run\n\n\n\u001b[1m\u001b[46m RUN \u001b[49m\u001b[22m \u001b[36mv3.2.7 \u001b[39m\u001b[90mC:/Users/user/AppData/Local/Temp/groupctl-test-066ev2z2/checkout\u001b[39m\n\n \u001b[32m✓\u001b[39m tests/model/hierarchicalDisplay.test.ts \u001b[2m(\u001b[22m\u001b[2m13 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 25\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m✓\u001b[39m tests/model/model.test.ts \u001b[2m(\u001b[22m\u001b[2m13 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 25\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m✓\u001b[39m tests/metrics/metrics.test.ts \u001b[2m(\u001b[22m\u001b[2m13 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 47\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m✓\u001b[39m tests/layout/layout.test.ts \u001b[2m(\u001b[22m\u001b[2m22 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 63\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m✓\u001b[39m tests/editor/rendering.test.tsx \u001b[2m(\u001b[22m\u001b[2m8 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 41\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m✓\u001b[39m tests/integration/endToEnd.test.ts \u001b[2m(\u001b[22m\u001b[2m4 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 89\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m✓\u001b[39m tests/editor/session.test.ts \u001b[2m(\u001b[22m\u001b[2m8 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 59\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m✓\u001b[39m tests/model/contract.test.ts \u001b[2m(\u001b[22m\u001b[2m1 test\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 5\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m✓\u001b[39m tests/editor/editorActions.test.ts \u001b[2m(\u001b[22m\u001b[2m9 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 17\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m✓\u001b[39m tests/editor/geometry.test.ts \u001b[2m(\u001b[22m\u001b[2m10 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 12\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m✓\u001b[39m tests/editor/windowSession.test.ts \u001b[2m(\u001b[22m\u001b[2m5 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 11\u001b[2mms\u001b[22m\u001b[39m\n \u001b[32m✓\u001b[39m tests/editor/openRequests.test.ts \u001b[2m(\u001b[22m\u001b[2m1 test\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 4\u001b[2mms\u001b[22m\u001b[39m\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m12 passed\u001b[39m\u001b[22m\u001b[90m (12)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m107 passed\u001b[39m\u001b[22m\u001b[90m (107)\u001b[39m\n\u001b[2m   Start at \u001b[22m 01:24:33\n\u001b[2m   Duration \u001b[22m 1.94s\u001b[2m (transform 941ms, setup 0ms, collect 2.83s, tests 397ms, environment 3ms, prepare 2.91s)\u001b[22m\n\n[run_checks] Running: C:\\Program Files\\nodejs\\npm.cmd run build\n\n> state-machine-diagram-layout-editor@0.1.0 build\n> tsc --noEmit && vite build\n\n\u001b[36mvite v6.4.6 \u001b[32mbuilding for production...\u001b[36m\u001b[39m\ntransforming...\n\u001b[32m✓\u001b[39m 57 modules transformed.\nrendering chunks...\ncomputing gzip size...\n\u001b[2mdist/\u001b[22m\u001b[32mindex.html                 \u001b[39m\u001b[1m\u001b[2m  0.44 kB\u001b[22m\u001b[1m\u001b[22m\u001b[2m │ gzip:  0.29 kB\u001b[22m\n\u001b[2mdist/\u001b[22m\u001b[35massets/index-DxIaaXMT.css  \u001b[39m\u001b[1m\u001b[2m  3.89 kB\u001b[22m\u001b[1m\u001b[22m\u001b[2m │ gzip:  1.41 kB\u001b[22m\n\u001b[2mdist/\u001b[22m\u001b[36massets/index-Fdr2oMpP.js   \u001b[39m\u001b[1m\u001b[2m305.14 kB\u001b[22m\u001b[1m\u001b[22m\u001b[2m │ gzip: 96.59 kB\u001b[22m\n\u001b[32m✓ built in 860ms\u001b[39m\n[run_checks] Running: C:\\Program Files\\nodejs\\npm.cmd run test:e2e\n\n> state-machine-diagram-layout-editor@0.1.0 test:e2e\n> playwright test\n\n\nRunning 4 tests using 1 worker\n\n  ok 1 e2e\\navigation.spec.ts:40:1 › three-level depth, mode menus, compact expansion and geometry persistence work in the browser (4.1s)\n  ok 2 e2e\\navigation.spec.ts:122:1 › wheel and Ctrl zoom stay independent of pan and hierarchy depth (1.6s)\n  ok 3 e2e\\navigation.spec.ts:189:1 › submachine windows retain document identity, external placeholders and main-window state (2.3s)\n  ok 4 e2e\\navigation.spec.ts:233:1 › expanded geometry and semantic endpoints survive collapse, pan, hide and restore (1.5s)\n\n  4 passed (13.7s)\n",
+        "stderr": "",
+        "counts": null,
+        "evidence_state": "pass"
+      }
+    ]
+  }
+}

@@ -3,27 +3,31 @@ import cyclesFeedback from '../../fixtures/cycles-feedback.json';
 import highCrossing from '../../fixtures/high-crossing.json';
 import linearBranch from '../../fixtures/linear-branch.json';
 import nestedRegions from '../../fixtures/nested-regions.json';
+import hierarchicalNavigation from '../../fixtures/hierarchical-navigation-3-level.json';
 import { backend } from '../../src/editor/backend';
 import { openPreset, presets } from '../../src/editor/presets';
 import { openExternalGraph, openSavedDocument } from '../../src/editor/session';
+import { projectVisibleGraph } from '../../src/model/visibleProjection';
 import type { ExternalGraphInput } from '../../src/types/graph';
 
 describe('Full A + B + C End-to-End Integration', () => {
-  it('auto-discovers all 4 Member A fixtures with the real backend', () => {
+  it('auto-discovers the 4 baseline fixtures and the 3-level navigation example', () => {
     expect(presets.map((p) => p.name).sort()).toEqual([
       'cycles-feedback.json',
+      'hierarchical-navigation-3-level.json',
       'high-crossing.json',
       'linear-branch.json',
       'nested-regions.json',
     ]);
   });
 
-  it('auto-layouts all 4 benchmark fixtures with 0 node overlaps and crossing reduction on high-crossing', () => {
+  it('auto-layouts all 5 fixtures with 0 node overlaps and crossing reduction on high-crossing', () => {
     const cases: Array<[string, ExternalGraphInput]> = [
       ['linear-branch.json', linearBranch as ExternalGraphInput],
       ['cycles-feedback.json', cyclesFeedback as ExternalGraphInput],
       ['high-crossing.json', highCrossing as ExternalGraphInput],
       ['nested-regions.json', nestedRegions as ExternalGraphInput],
+      ['hierarchical-navigation-3-level.json', hierarchicalNavigation as ExternalGraphInput],
     ];
 
     for (const [name, raw] of cases) {
@@ -45,6 +49,21 @@ describe('Full A + B + C End-to-End Integration', () => {
         expect(opened.comparison!.optimized.boundingWidth).toBeLessThan(1600);
       }
     }
+  });
+
+  it('navigates the three-level example recursively while keeping its graph stable', () => {
+    const document = openExternalGraph(hierarchicalNavigation as ExternalGraphInput).doc;
+    const nodesBefore = structuredClone(document.nodes);
+    const edgesBefore = structuredClone(document.edges);
+    const hierarchyBefore = document.regions.map(({ id, submachineId, parentId }) => [id, submachineId, parentId]);
+    expect(document.regions).toHaveLength(3);
+    expect(projectVisibleGraph(document, { hierarchyDepth: 1 }).nodes.some((node) => node.id === 'authentication' && node.kind === 'collapsed-region')).toBe(true);
+    expect(projectVisibleGraph(document, { hierarchyDepth: 2 }).nodes.some((node) => node.id === 'methods' && node.kind === 'collapsed-region')).toBe(true);
+    expect(projectVisibleGraph(document, { hierarchyDepth: 3 }).nodes.some((node) => node.id === 'credentials' && node.kind === 'collapsed-region')).toBe(true);
+    expect(projectVisibleGraph(document, { hierarchyDepth: 3, displayOverrides: { credentials: 'expanded' } }).nodes.some((node) => node.id === 'local')).toBe(true);
+    expect(document.nodes).toEqual(nodesBefore);
+    expect(document.edges).toEqual(edgesBefore);
+    expect(document.regions.map(({ id, submachineId, parentId }) => [id, submachineId, parentId])).toEqual(hierarchyBefore);
   });
 
   it('executes the complete 10-step Demo workflow across Model, Layout, Metrics, and Editor session', () => {
