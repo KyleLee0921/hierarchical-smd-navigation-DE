@@ -151,7 +151,13 @@ export function DiagramCanvas({
         {outermostFirst(graph.regions).map((region) => (
           <g
             key={region.id}
-            className={classes('region', region.displayMode, region.displayMode === 'faded' && 'faded', region.displayMode === 'hidden' && 'hidden')}
+            className={classes(
+              'region',
+              region.displayMode,
+              region.displayMode === 'faded' && 'faded',
+              region.displayMode === 'hidden' && 'hidden',
+              selection?.type === 'region' && selection.id === region.id && 'selected',
+            )}
             data-region-id={region.id}
             style={{ opacity: region.opacity ?? 1 }}
           >

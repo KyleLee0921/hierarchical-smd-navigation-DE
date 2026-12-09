@@ -21,7 +21,10 @@ import {
 
 export type Mode = 'select' | 'add-state' | 'add-transition';
 
-export type Selection = { type: 'node'; id: string } | { type: 'edge'; id: string; waypoint: number | null };
+export type Selection =
+  | { type: 'node'; id: string }
+  | { type: 'edge'; id: string; waypoint: number | null }
+  | { type: 'region'; id: string };
 
 export interface ContextMenu {
   /** Canvas-relative screen position. */
@@ -297,6 +300,13 @@ export function useDiagramInteraction(
         setSelection({ type: 'node', id: created.id });
         setMode('select');
         return;
+      }
+      if (mode === 'select') {
+        const boundary = nearestRegionBoundary(graph.regions, screenToWorld(viewport, canvasPoint(event)), 6 / viewport.scale);
+        if (boundary) {
+          setSelection({ type: 'region', id: boundary.id });
+          return;
+        }
       }
       setSelection(null);
       drag.current = { kind: 'pan', ...dragStart(event) };

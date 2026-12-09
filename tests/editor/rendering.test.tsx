@@ -73,6 +73,11 @@ describe('DiagramCanvas', () => {
     expect(draw(sampleDoc(), selection)).toContain('class="waypoint"');
     expect(draw(collapsedDoc(), selection)).not.toContain('class="waypoint"');
   });
+
+  it('marks a selected region boundary with the selected class', () => {
+    const html = draw(sampleDoc(), { type: 'region', id: 'work' });
+    expect(html).toContain('class="region expanded selected"');
+  });
 });
 
 describe('MetricsPanel', () => {

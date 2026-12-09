@@ -200,6 +200,7 @@ export function App() {
           {!doc && <p className="canvas-hint">載入範例或匯入外部 JSON 開始</p>}
           {editor.menu && (
             <div className="context-menu" role="menu" style={{ left: editor.menu.x, top: editor.menu.y }}>
+              <div className="context-menu-header">Submachine Display</div>
               {(editor.menu.displayMode === 'expanded'
                 ? [['collapse', 'Collapse Submachine'], ['fade', 'Fade Submachine'], ['hide', 'Hide Submachine Contents'], ['open-window', 'Open in New Window']]
                 : editor.menu.displayMode === 'faded' || editor.menu.displayMode === 'hidden'

@@ -50,6 +50,7 @@ test('three-level depth, mode menus, compact expansion and geometry persistence 
   await expect(page.locator('[data-node-id="credentials"]')).toBeVisible();
 
   await rightClickBoundary(page, 'authentication');
+  await expect(page.getByText('Submachine Display')).toBeVisible();
   await expect(page.getByRole('menuitem', { name: 'Collapse Submachine' })).toBeVisible();
   await page.getByRole('menuitem', { name: 'Collapse Submachine' }).click();
   await expect(page.locator('[data-node-id="authentication"]')).toHaveClass(/collapsed-region/);
@@ -232,6 +233,10 @@ test('submachine windows retain document identity, external placeholders and mai
 test('expanded geometry and semantic endpoints survive collapse, pan, hide and restore', async ({ page }) => {
   await loadDemo(page);
   const region = '[data-region-id="authentication"] .region-boundary';
+  const regionBounds = await page.locator(region).boundingBox();
+  if (!regionBounds) throw new Error('No visible boundary for authentication');
+  await page.mouse.click(regionBounds.x + 3, regionBounds.y + regionBounds.height / 2);
+  await expect(page.locator('[data-region-id="authentication"]')).toHaveClass(/selected/);
   const node = '[data-node-id="checking"] rect';
   const beforeRegion = await svgGeometry(page, region);
   const beforeNode = await svgGeometry(page, node);
