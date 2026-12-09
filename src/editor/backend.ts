@@ -12,9 +12,11 @@ import type {
   LayoutOptions,
   LayoutResult,
   Point,
+  ProjectionOptions,
   StateMachineDocument,
   StateNode,
   TransitionEdge,
+  SubmachineDisplayMode,
   VisibleGraph,
 } from '../types/graph';
 
@@ -23,12 +25,14 @@ export interface Backend {
   importExternalGraph: (rawJson: string | ExternalGraphInput) => StateMachineDocument;
   exportDocument: (doc: StateMachineDocument) => string;
   loadSavedDocument: (rawJson: string | unknown) => StateMachineDocument;
-  projectVisibleGraph: (doc: StateMachineDocument) => VisibleGraph;
+  projectVisibleGraph: (doc: StateMachineDocument, options?: ProjectionOptions) => VisibleGraph;
   moveNode: (doc: StateMachineDocument, nodeId: string, x: number, y: number) => StateMachineDocument;
+  moveEdgeLabel: (doc: StateMachineDocument, edgeId: string, position: Point) => StateMachineDocument;
   updateEdgeWaypoints: (doc: StateMachineDocument, edgeId: string, waypoints: Point[]) => StateMachineDocument;
   addNode: (doc: StateMachineDocument, node: Omit<StateNode, 'isUserCreated'>) => StateMachineDocument;
   addEdge: (doc: StateMachineDocument, edge: Omit<TransitionEdge, 'isUserCreated'>) => StateMachineDocument;
   toggleRegionCollapse: (doc: StateMachineDocument, regionId: string, collapsed?: boolean) => StateMachineDocument;
+  setRegionDisplayMode: (doc: StateMachineDocument, regionId: string, mode: SubmachineDisplayMode) => StateMachineDocument;
   // src/metrics (Member A)
   evaluateLayout: (doc: StateMachineDocument) => LayoutMetrics;
   compareLayouts: (baselineDoc: StateMachineDocument, optimizedDoc: StateMachineDocument) => LayoutComparison;

@@ -100,6 +100,7 @@ def main() -> int:
             [npm, "run", "typecheck"],
             [npm, "test"],
             [npm, "run", "build"],
+            [npm, "run", "test:e2e"],
         ):
             rc = _run_step(step, repo_root)
             if rc != 0:

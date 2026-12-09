@@ -12,6 +12,11 @@ export interface ToolbarProps {
   onAutoLayout: () => void;
   onFitView: () => void;
   onModeChange: (mode: Mode) => void;
+  hierarchyDepth: 1 | 2 | 3;
+  onHierarchyDepthChange: (depth: 1 | 2 | 3) => void;
+  focusedSubmachine: boolean;
+  showExternalConnections: boolean;
+  onToggleExternalConnections: () => void;
 }
 
 function FileButton({ label, onFile }: { label: string; onFile: (file: File) => void }) {
@@ -88,6 +93,18 @@ export function Toolbar(props: ToolbarProps) {
       <button type="button" onClick={props.onFitView} disabled={!props.hasDocument}>
         符合畫面
       </button>
+      <div className="toolbar-group" aria-label="階層深度">
+        {[1, 2, 3].map((depth) => (
+          <button key={depth} type="button" aria-pressed={props.hierarchyDepth === depth} onClick={() => props.onHierarchyDepthChange(depth as 1 | 2 | 3)} disabled={!props.hasDocument}>
+            Hierarchy {depth}
+          </button>
+        ))}
+      </div>
+      {props.focusedSubmachine && (
+        <button type="button" aria-pressed={props.showExternalConnections} onClick={props.onToggleExternalConnections}>
+          {props.showExternalConnections ? 'Hide External Connections' : 'Show External Connections'}
+        </button>
+      )}
     </nav>
   );
 }

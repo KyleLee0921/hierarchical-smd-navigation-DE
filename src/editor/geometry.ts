@@ -1,5 +1,6 @@
 /** Pure drawing geometry: no React, no document mutation. */
-import type { Point, VisibleEdge, VisibleGraph, VisibleNode } from '../types/graph';
+import { MAX_DIAGRAM_ZOOM } from '../types/graph';
+import type { Point, VisibleEdge, VisibleGraph, VisibleNode, VisibleRegion } from '../types/graph';
 
 /** screen = world * scale + (x, y) */
 export interface Viewport {
@@ -25,12 +26,10 @@ export interface DrawnEdge {
 
 const MIN_SCALE = 0.2;
 const MIN_FIT_SCALE = 0.02;
-const MAX_SCALE = 4;
+const MAX_SCALE = MAX_DIAGRAM_ZOOM;
 const SELF_LOOP_HEIGHT = 36;
 
-// (x, y) is the top-left corner for states and regions, and for a collapsed
-// circle the top-left of its bounding box. The shared types do not say so;
-// Member A's model uses this convention.
+// (x, y) is the top-left corner for state and region bounding boxes.
 export function boxCenter(box: Box): Point {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
@@ -75,16 +74,13 @@ export function clipToOutline(node: VisibleNode, toward: Point): Point {
   const dx = toward.x - center.x;
   const dy = toward.y - center.y;
   if (dx === 0 && dy === 0) return center;
-  const ratio =
-    node.kind === 'collapsed-region'
-      ? (node.radius ?? node.width / 2) / Math.hypot(dx, dy)
-      : Math.min(node.width / 2 / Math.abs(dx), node.height / 2 / Math.abs(dy));
+  const ratio = Math.min(node.width / 2 / Math.abs(dx), node.height / 2 / Math.abs(dy));
   // ratio >= 1: `toward` is inside the node, so there is no outline to stop at.
   return ratio >= 1 ? center : { x: center.x + dx * ratio, y: center.y + dy * ratio };
 }
 
-export function selfLoopWaypoints(node: Box): Point[] {
-  const y = node.y - SELF_LOOP_HEIGHT;
+export function selfLoopWaypoints(node: Box, scale = 1): Point[] {
+  const y = node.y - SELF_LOOP_HEIGHT * scale;
   return [
     { x: node.x + node.width * 0.2, y },
     { x: node.x + node.width * 0.8, y },
@@ -117,7 +113,7 @@ function fanOutRedirected(edges: VisibleEdge[], nodes: Map<string, VisibleNode>)
     const [a, b] = (JSON.parse(key) as string[]).map((id) => nodes.get(id));
     if (group.length < 2 || !a || !b) continue;
     group.forEach((edge, i) => {
-      const offset = (i - (group.length - 1) / 2) * LANE_SPACING;
+      const offset = (i - (group.length - 1) / 2) * LANE_SPACING * (edge.coordinateTransform?.scale ?? 1);
       bends.set(edge.id, bentMidpoint(boxCenter(a), boxCenter(b), offset));
     });
   }
@@ -132,7 +128,7 @@ export function drawEdges(graph: VisibleGraph): DrawnEdge[] {
     const target = nodes.get(edge.displayTarget);
     if (!source || !target) return [];
     const waypoints =
-      edge.waypoints.length === 0 && source === target ? selfLoopWaypoints(source) : edge.waypoints;
+      edge.waypoints.length === 0 && source === target ? selfLoopWaypoints(source, edge.coordinateTransform?.scale ?? source.coordinateTransform?.scale ?? 1) : edge.waypoints;
     const laneBend = laneBends.get(edge.id);
     const path = laneBend ? [laneBend] : waypoints;
     const start = clipToOutline(source, path[0] ?? boxCenter(target));
@@ -157,6 +153,54 @@ function distanceToSegment(p: Point, a: Point, b: Point): number {
   const lengthSquared = dx * dx + dy * dy;
   const t = lengthSquared ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lengthSquared)) : 0;
   return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+}
+
+export function polylineMidpoint(points: Point[]): Point {
+  if (points.length === 0) return { x: 0, y: 0 };
+  if (points.length === 1) return { ...points[0] };
+  const lengths = points.slice(1).map((point, index) => Math.hypot(point.x - points[index].x, point.y - points[index].y));
+  const total = lengths.reduce((sum, length) => sum + length, 0);
+  if (!total) return { ...points[0] };
+  let remaining = total / 2;
+  for (let index = 0; index < lengths.length; index++) {
+    const length = lengths[index];
+    if (remaining <= length) {
+      const from = points[index];
+      const to = points[index + 1];
+      const ratio = length ? remaining / length : 0;
+      return { x: from.x + (to.x - from.x) * ratio, y: from.y + (to.y - from.y) * ratio };
+    }
+    remaining -= length;
+  }
+  return { ...points[points.length - 1] };
+}
+
+/** Distance to the rectangular outline, including points just outside it. */
+export function distanceToBoxBoundary(box: Box, point: Point): number {
+  const topLeft = { x: box.x, y: box.y };
+  const topRight = { x: box.x + box.width, y: box.y };
+  const bottomRight = { x: box.x + box.width, y: box.y + box.height };
+  const bottomLeft = { x: box.x, y: box.y + box.height };
+  return Math.min(
+    distanceToSegment(point, topLeft, topRight),
+    distanceToSegment(point, topRight, bottomRight),
+    distanceToSegment(point, bottomRight, bottomLeft),
+    distanceToSegment(point, bottomLeft, topLeft),
+  );
+}
+
+export function nearestRegionBoundary(regions: VisibleRegion[], point: Point, tolerance: number): VisibleRegion | null {
+  let nearest: VisibleRegion | null = null;
+  let nearestDistance = tolerance;
+  for (const region of regions) {
+    if (region.displayMode === 'compact' || region.displayMode === 'collapsed') continue;
+    const distance = distanceToBoxBoundary(region, point);
+    if (distance < nearestDistance) {
+      nearest = region;
+      nearestDistance = distance;
+    }
+  }
+  return nearest;
 }
 
 /**

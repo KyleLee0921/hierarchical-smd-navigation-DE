@@ -5,6 +5,8 @@ node_modules/
 dist/
 dist-ssr/
 *.local
+playwright-report/
+test-results/
 
 # Groupctl local state and backups
 .group/local/

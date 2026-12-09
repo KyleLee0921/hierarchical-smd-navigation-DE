@@ -3,15 +3,17 @@
  * through `backend` or ./editorActions; nothing here ever runs a layout.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Point, StateMachineDocument, VisibleGraph } from '../types/graph';
+import type { DiagramViewState, Point, StateMachineDocument, SubmachineDisplayMode, VisibleGraph } from '../types/graph';
 import { backend } from './backend';
 import type { CanvasHandlers } from './DiagramCanvas';
 import { createState, createTransition, dragNode, insertAt, removeAt, replaceAt } from './editorActions';
 import {
   contentBoxes,
   drawEdges,
+  distanceToBoxBoundary,
   fitViewport,
   nearestSegmentIndex,
+  nearestRegionBoundary,
   screenToWorld,
   zoomAt,
   type Viewport,
@@ -26,16 +28,27 @@ export interface ContextMenu {
   x: number;
   y: number;
   regionId: string;
-  collapse: boolean;
+  displayMode: SubmachineDisplayMode;
+}
+
+export type ContextAction = 'collapse' | 'expand' | 'fade' | 'hide' | 'restore' | 'compact' | 'expand-full' | 'open-window';
+
+export interface DiagramInteractionOptions {
+  initialView?: DiagramViewState;
+  focusedSubmachineId?: string;
+  persistView?: (view: DiagramViewState) => void;
+  onOpenSubmachine?: (regionId: string) => void;
+  onShowExternalConnectionsChange?: (show: boolean) => void;
 }
 
 // `start` is in client coordinates. Edits are applied to the document captured
 // when the drag began, so intermediate positions leave no trace.
 type Drag = { start: Point; view: Viewport; moved: boolean } & (
   | { kind: 'pan' }
-  | { kind: 'node'; id: string; origin: Point; doc: StateMachineDocument }
-  | { kind: 'region-circle'; id: string; origin: Point; doc: StateMachineDocument }
-  | { kind: 'waypoint'; edgeId: string; index: number; waypoints: Point[]; doc: StateMachineDocument }
+  | { kind: 'node'; id: string; origin: Point; transformScale: number; doc: StateMachineDocument }
+  | { kind: 'region-proxy'; id: string; origin: Point; transformScale: number; doc: StateMachineDocument }
+  | { kind: 'edge-label'; edgeId: string; origin: Point; transformScale: number; doc: StateMachineDocument }
+  | { kind: 'waypoint'; edgeId: string; index: number; waypoints: Point[]; transformScale: number; doc: StateMachineDocument }
 );
 
 const DRAG_THRESHOLD = 3;
@@ -45,17 +58,60 @@ export function useDiagramInteraction(
   doc: StateMachineDocument | null,
   setDoc: (doc: StateMachineDocument) => void,
   notify: (message: string) => void,
+  options: DiagramInteractionOptions = {},
 ) {
   const svgRef = useRef<SVGSVGElement>(null);
   const drag = useRef<Drag | null>(null);
   const draggingDocRef = useRef(false);
   const [isDragging, setIsDragging] = useState(false);
-  const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, scale: 1 });
+  const [viewport, setViewport] = useState<Viewport>(options.initialView?.viewport ?? { x: 0, y: 0, scale: 1 });
   const [mode, setModeState] = useState<Mode>('select');
   const [pendingSource, setPendingSource] = useState<string | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [menu, setMenu] = useState<ContextMenu | null>(null);
-  const graph = useMemo(() => (doc ? backend.projectVisibleGraph(doc) : EMPTY_GRAPH), [doc]);
+  const [hierarchyDepth, setHierarchyDepthState] = useState<1 | 2 | 3>(options.initialView?.hierarchyDepth ?? 3);
+  const [displayOverrides, setDisplayOverrides] = useState<Record<string, SubmachineDisplayMode>>(options.initialView?.displayOverrides ?? {});
+  const [focusedSubmachineId, setFocusedSubmachineId] = useState(options.initialView?.focusedSubmachineId ?? options.focusedSubmachineId);
+  const [showExternalConnections, setShowExternalConnections] = useState(options.initialView?.showExternalConnections ?? true);
+  const graph = useMemo(() => (doc ? backend.projectVisibleGraph(doc, {
+    hierarchyDepth,
+    displayOverrides,
+    focusedSubmachineId,
+    showExternalConnections,
+  }) : EMPTY_GRAPH), [doc, hierarchyDepth, displayOverrides, focusedSubmachineId, showExternalConnections]);
+  const viewState: DiagramViewState = {
+    viewport,
+    hierarchyDepth,
+    focusedSubmachineId,
+    showExternalConnections,
+    displayOverrides,
+  };
+  const focusCanvas = () => svgRef.current?.focus();
+  const projectionOptions = { hierarchyDepth, displayOverrides, focusedSubmachineId, showExternalConnections };
+
+  useEffect(() => options.persistView?.(viewState), [options.persistView, viewport, hierarchyDepth, focusedSubmachineId, showExternalConnections, displayOverrides]);
+
+  const setHierarchyDepth = useCallback((depth: 1 | 2 | 3) => {
+    setHierarchyDepthState(depth);
+    // Explicit depth commands replace local manual modes, not the shared document.
+    const byId = new Map(doc?.regions.map((region) => [region.id, region]) ?? []);
+    const overrides: Record<string, SubmachineDisplayMode> = {};
+    for (const region of byId.values()) {
+      let level = 1;
+      for (let parent = region.parentId; parent && parent !== focusedSubmachineId; parent = byId.get(parent)?.parentId ?? null) level++;
+      overrides[region.id] = level >= depth ? 'collapsed' : 'expanded';
+    }
+    setDisplayOverrides(overrides);
+    setMenu(null);
+  }, [doc, focusedSubmachineId]);
+
+  const setViewState = useCallback((view: DiagramViewState) => {
+    setViewport(view.viewport);
+    setHierarchyDepthState(view.hierarchyDepth);
+    setDisplayOverrides(view.displayOverrides ?? {});
+    setShowExternalConnections(view.showExternalConnections ?? true);
+    setFocusedSubmachineId(view.focusedSubmachineId);
+  }, []);
 
   const setMode = useCallback((next: Mode) => {
     setModeState(next);
@@ -71,11 +127,11 @@ export function useDiagramInteraction(
     setSelection(null);
   }, [setMode]);
 
-  const fitToView = useCallback((target: StateMachineDocument) => {
+  const fitToView = useCallback((target: StateMachineDocument, view?: DiagramViewState) => {
     const rect = svgRef.current?.getBoundingClientRect();
     if (!rect) return;
-    setViewport(fitViewport(contentBoxes(backend.projectVisibleGraph(target)), rect.width, rect.height));
-  }, []);
+    setViewport(fitViewport(contentBoxes(backend.projectVisibleGraph(target, view ?? projectionOptions)), rect.width, rect.height));
+  }, [hierarchyDepth, displayOverrides, focusedSubmachineId, showExternalConnections]);
 
   const deleteWaypoint = useCallback(
     (edgeId: string, index: number) => {
@@ -105,18 +161,18 @@ export function useDiagramInteraction(
         draggingDocRef.current = true;
         setIsDragging(true);
       }
-      const moved = (point: Point) => ({
-        x: point.x + dx / current.view.scale,
-        y: point.y + dy / current.view.scale,
-      });
+      const moved = (point: Point, scale = current.view.scale) => ({ x: point.x + dx / scale, y: point.y + dy / scale });
       if (current.kind === 'node') {
-        const to = moved(current.origin);
+        const to = moved(current.origin, current.view.scale * current.transformScale);
         setDoc(dragNode(current.doc, current.id, to.x, to.y));
-      } else if (current.kind === 'region-circle') {
-        const to = moved(current.origin);
+      } else if (current.kind === 'region-proxy') {
+        const to = moved(current.origin, current.view.scale * current.transformScale);
         setDoc(backend.moveNode(current.doc, current.id, to.x, to.y));
+      } else if (current.kind === 'edge-label') {
+        const to = moved(current.origin, current.view.scale * current.transformScale);
+        setDoc(backend.moveEdgeLabel(current.doc, current.edgeId, to));
       } else {
-        const waypoints = replaceAt(current.waypoints, current.index, moved(current.waypoints[current.index]));
+        const waypoints = replaceAt(current.waypoints, current.index, moved(current.waypoints[current.index], current.view.scale * current.transformScale));
         setDoc(backend.updateEdgeWaypoints(current.doc, current.edgeId, waypoints));
       }
     };
@@ -147,7 +203,22 @@ export function useDiagramInteraction(
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.target instanceof HTMLSelectElement || event.target instanceof HTMLInputElement) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return;
+      const svg = svgRef.current;
+      const canvasHasFocus = Boolean(svg && (document.activeElement === svg || (document.activeElement instanceof Node && svg.contains(document.activeElement))));
+      if (canvasHasFocus && event.ctrlKey && !event.altKey && !event.metaKey && ['+', '=', '-', '_'].includes(event.key)) {
+        event.preventDefault();
+        const rect = svg!.getBoundingClientRect();
+        const anchor = { x: rect.width / 2, y: rect.height / 2 };
+        setViewport((view) => zoomAt(view, anchor, event.key === '-' || event.key === '_' ? 1 / 1.2 : 1.2));
+        return;
+      }
+      if (canvasHasFocus && !event.ctrlKey && !event.altKey && !event.metaKey && ['1', '2', '3'].includes(event.key)) {
+        event.preventDefault();
+        setHierarchyDepth(Number(event.key) as 1 | 2 | 3);
+        return;
+      }
       if (event.key === 'Escape') {
         reset();
       } else if (
@@ -161,7 +232,7 @@ export function useDiagramInteraction(
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selection, deleteWaypoint, reset]);
+  }, [selection, deleteWaypoint, reset, setHierarchyDepth]);
 
   // React registers wheel listeners as passive, which cannot stop page scroll/zoom.
   useEffect(() => {
@@ -189,9 +260,36 @@ export function useDiagramInteraction(
     moved: false,
   });
 
+  const showRegionMenu = (event: { clientX: number; clientY: number }, regionId: string, displayMode?: SubmachineDisplayMode) => {
+    const region = doc?.regions.find((item) => item.id === regionId);
+    if (!region) return;
+    setMenu({
+      ...canvasPoint(event),
+      regionId,
+      displayMode: displayMode ?? region.displayMode ?? (region.collapsed ? 'collapsed' : 'expanded'),
+    });
+  };
+
+  // Edge hit paths and labels can lie over an enclosure. Resolve its menu
+  // geometrically even when the event target is not the enclosure itself.
+  const nearestMenuBoundary = (point: Point) => {
+    const tolerance = 6 / viewport.scale;
+    const boundary = nearestRegionBoundary(graph.regions, point, tolerance);
+    let nearest = boundary ? { id: boundary.id, mode: boundary.displayMode, distance: distanceToBoxBoundary(boundary, point) } : null;
+    for (const node of graph.nodes) {
+      if (node.kind !== 'compact-region' && node.kind !== 'collapsed-region') continue;
+      const distance = distanceToBoxBoundary(node, point);
+      if (distance <= tolerance && (!nearest || distance < nearest.distance)) {
+        nearest = { id: node.sourceRegionId ?? node.id, mode: node.displayMode, distance };
+      }
+    }
+    return nearest;
+  };
+
   const handlers: CanvasHandlers = {
     onBackgroundPointerDown(event) {
       if (event.button !== 0) return;
+      focusCanvas();
       setMenu(null);
       if (mode === 'add-state' && doc) {
         const created = createState(doc, screenToWorld(viewport, canvasPoint(event)));
@@ -206,22 +304,24 @@ export function useDiagramInteraction(
 
     onBackgroundContextMenu(event) {
       event.preventDefault();
+      const world = screenToWorld(viewport, canvasPoint(event));
+      const region = nearestMenuBoundary(world);
+      if (region) {
+        showRegionMenu(event, region.id, region.mode);
+        return;
+      }
       setMenu(null);
-    },
-
-    onRegionContextMenu(event, regionId) {
-      event.preventDefault();
-      event.stopPropagation();
-      setMenu({ ...canvasPoint(event), regionId, collapse: true });
     },
 
     onNodePointerDown(event, node) {
       if (event.button !== 0 || !doc) return;
       event.stopPropagation();
+      focusCanvas();
       setMenu(null);
+      if (node.kind === 'external-placeholder' || node.kind === 'boundary-proxy') return;
       if (mode === 'add-state') return;
       if (mode === 'add-transition') {
-        if (node.kind === 'collapsed-region') {
+        if (node.kind === 'collapsed-region' || node.kind === 'compact-region') {
           notify('收合的區域不能當連線端點，請先展開再點內部節點。');
         } else if (!pendingSource) {
           setPendingSource(node.id);
@@ -236,11 +336,23 @@ export function useDiagramInteraction(
       setSelection({ type: 'node', id: node.id });
       drag.current =
         node.kind === 'state'
-          ? { kind: 'node', id: node.id, origin: { x: node.x, y: node.y }, doc, ...dragStart(event) }
+          ? {
+              kind: 'node', id: node.id,
+              origin: {
+                x: (node.x - (node.coordinateTransform?.x ?? 0)) / (node.coordinateTransform?.scale ?? 1),
+                y: (node.y - (node.coordinateTransform?.y ?? 0)) / (node.coordinateTransform?.scale ?? 1),
+              },
+              transformScale: node.coordinateTransform?.scale ?? 1,
+              doc, ...dragStart(event),
+            }
           : {
-              kind: 'region-circle',
+              kind: 'region-proxy',
               id: node.sourceRegionId ?? node.id,
-              origin: { x: node.x, y: node.y },
+              origin: {
+                x: (node.x - (node.coordinateTransform?.x ?? 0)) / (node.coordinateTransform?.scale ?? 1),
+                y: (node.y - (node.coordinateTransform?.y ?? 0)) / (node.coordinateTransform?.scale ?? 1),
+              },
+              transformScale: node.coordinateTransform?.scale ?? 1,
               doc,
               ...dragStart(event),
             };
@@ -249,17 +361,25 @@ export function useDiagramInteraction(
     onNodeContextMenu(event, node) {
       event.preventDefault();
       event.stopPropagation();
-      setMenu(
-        node.kind === 'collapsed-region'
-          ? { ...canvasPoint(event), regionId: node.sourceRegionId ?? node.id, collapse: false }
-          : null,
-      );
+      const point = screenToWorld(viewport, canvasPoint(event));
+      const boundary = nearestMenuBoundary(point);
+      const proxy = node.kind === 'collapsed-region' || node.kind === 'compact-region';
+      if (boundary) {
+        showRegionMenu(event, boundary.id, boundary.mode);
+        return;
+      }
+      if (proxy) {
+        showRegionMenu(event, node.sourceRegionId ?? node.id, node.displayMode);
+      } else {
+        setMenu(null);
+      }
     },
 
     onEdgePointerDown(event, edge) {
       // In the "add" modes the click falls through to the canvas.
       if (event.button !== 0 || mode !== 'select') return;
       event.stopPropagation();
+      focusCanvas();
       setMenu(null);
       setSelection({ type: 'edge', id: edge.id, waypoint: null });
       if (edge.isRedirected) notify('這是收合後改接的連線，展開區域後才能編輯路徑。');
@@ -272,16 +392,43 @@ export function useDiagramInteraction(
       if (!doc || !drawn || mode !== 'select' || edge.isRedirected) return;
       const point = screenToWorld(viewport, canvasPoint(event));
       const index = nearestSegmentIndex(drawn.points, point);
-      setDoc(backend.updateEdgeWaypoints(doc, edge.id, insertAt(drawn.waypoints, index, point)));
+      const transform = edge.coordinateTransform ?? { scale: 1, x: 0, y: 0 };
+      const modelPoint = { x: (point.x - transform.x) / transform.scale, y: (point.y - transform.y) / transform.scale };
+      const modelWaypoints = drawn.waypoints.map((waypoint) => ({
+        x: (waypoint.x - transform.x) / transform.scale,
+        y: (waypoint.y - transform.y) / transform.scale,
+      }));
+      setDoc(backend.updateEdgeWaypoints(doc, edge.id, insertAt(modelWaypoints, index, modelPoint)));
       setSelection({ type: 'edge', id: edge.id, waypoint: index });
+    },
+
+    onEdgeLabelPointerDown(event, edge, displayPosition) {
+      if (event.button !== 0 || !doc || mode !== 'select' || !edge.label) return;
+      if (edge.isRedirected) { event.stopPropagation(); notify('展開區域後才能編輯原始連線標籤。'); return; }
+      event.stopPropagation();
+      focusCanvas();
+      const transform = edge.coordinateTransform ?? { scale: 1, x: 0, y: 0 };
+      const origin = {
+        x: (displayPosition.x - transform.x) / transform.scale,
+        y: (displayPosition.y - transform.y) / transform.scale,
+      };
+      setMenu(null);
+      setSelection({ type: 'edge', id: edge.id, waypoint: null });
+      drag.current = { kind: 'edge-label', edgeId: edge.id, origin, transformScale: transform.scale, doc, ...dragStart(event) };
     },
 
     onWaypointPointerDown(event, edge, waypoints, index) {
       if (event.button !== 0 || !doc) return;
       event.stopPropagation();
+      focusCanvas();
       setMenu(null);
       setSelection({ type: 'edge', id: edge.id, waypoint: index });
-      drag.current = { kind: 'waypoint', edgeId: edge.id, index, waypoints, doc, ...dragStart(event) };
+      const transform = edge.coordinateTransform ?? { scale: 1, x: 0, y: 0 };
+      const modelWaypoints = waypoints.map((waypoint) => ({
+        x: (waypoint.x - transform.x) / transform.scale,
+        y: (waypoint.y - transform.y) / transform.scale,
+      }));
+      drag.current = { kind: 'waypoint', edgeId: edge.id, index, waypoints: modelWaypoints, transformScale: transform.scale, doc, ...dragStart(event) };
     },
 
     onWaypointContextMenu(event, edge, index) {
@@ -291,11 +438,37 @@ export function useDiagramInteraction(
     },
   };
 
-  const runMenuAction = () => {
+  const runMenuAction = (action: ContextAction) => {
     if (!doc || !menu) return;
-    setDoc(backend.toggleRegionCollapse(doc, menu.regionId, menu.collapse));
+    const modeByAction: Partial<Record<ContextAction, SubmachineDisplayMode>> = {
+      collapse: 'collapsed',
+      expand: 'expanded',
+      fade: 'faded',
+      hide: 'hidden',
+      restore: 'expanded',
+      compact: 'compact',
+      'expand-full': 'expanded',
+    };
+    if (action === 'open-window') {
+      options.onOpenSubmachine?.(menu.regionId);
+      setMenu(null);
+      return;
+    }
+    const targetMode = modeByAction[action];
+    if (targetMode) {
+      const region = doc.regions.find((item) => item.id === menu.regionId);
+      if (region) setDisplayOverrides((current) => ({ ...current, [region.id]: targetMode }));
+    }
     setSelection(null);
     setMode('select');
+    setMenu(null);
+  };
+
+  const toggleExternalConnections = () => {
+    setShowExternalConnections((current) => {
+      options.onShowExternalConnectionsChange?.(!current);
+      return !current;
+    });
   };
 
   return {
@@ -309,6 +482,12 @@ export function useDiagramInteraction(
     selection,
     menu,
     runMenuAction,
+    viewState,
+    setViewState,
+    setHierarchyDepth,
+    toggleExternalConnections,
+    focusedSubmachineId,
+    showExternalConnections,
     handlers,
     fitToView,
     reset,
