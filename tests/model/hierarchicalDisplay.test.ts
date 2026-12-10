@@ -186,3 +186,21 @@ describe('navigation regressions', () => {
     expect(doc.edges.find((edge) => edge.id === 'in-2')?.labelPosition).toEqual({ x: 9999, y: 9999 });
   });
 });
+
+describe('focused view is a new hierarchy root', () => {
+  it('shows real nested states and every drawn endpoint even under a collapsed grandparent', () => {
+    const doc = setRegionDisplayMode(fixture(), 'outer', 'collapsed');
+    const graph = projectVisibleGraph(doc, { focusedSubmachineId: 'inner', hierarchyDepth: 1 });
+    expect(graph.nodes.filter(n => n.kind === 'state').map(n => n.id)).toEqual(['deep-a', 'deep-b']);
+    expect(graph.edges).toHaveLength(5);
+    const ids = new Set(graph.nodes.map(n => n.id));
+    expect(graph.edges.every(e => ids.has(e.displaySource) && ids.has(e.displayTarget))).toBe(true);
+    expect(graph.edges.find(e => e.id === 'internal')).toMatchObject({ displaySource: 'deep-a', displayTarget: 'deep-b' });
+  });
+
+  it('fades only transitions internal to a faded region', () => {
+    const graph = projectVisibleGraph(fixture(), { displayOverrides: { inner: 'faded' } });
+    expect(graph.edges.find(e => e.id === 'internal')?.opacity).toBe(0.24);
+    expect(graph.edges.find(e => e.id === 'in-2')?.opacity).toBe(1);
+  });
+});

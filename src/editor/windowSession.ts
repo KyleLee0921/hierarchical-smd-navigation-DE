@@ -1,6 +1,6 @@
 import { MAX_DIAGRAM_ZOOM } from '../types/graph';
 import type { DiagramViewState, StateMachineDocument } from '../types/graph';
-import { exportDocument, loadSavedDocument } from '../model/serialization';
+import { loadSavedDocument } from '../model/serialization';
 
 export const DOCUMENT_STORAGE_PREFIX = 'hierarchical-smd:document:';
 export const VIEW_STORAGE_PREFIX = 'hierarchical-smd:view:';
@@ -16,9 +16,10 @@ export interface WindowBootstrap {
   focusedSubmachineId?: string;
   document: StateMachineDocument | null;
   view: DiagramViewState;
+  hasSavedView: boolean;
 }
 
-function newId(): string {
+export function newId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `view-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
@@ -44,9 +45,9 @@ export function parseStoredView(raw: unknown, document: StateMachineDocument | n
   if (!value.displayOverrides || typeof value.displayOverrides !== 'object' || Array.isArray(value.displayOverrides)) return null;
   const validIds = new Set(document?.regions.flatMap((region) => [region.id, region.submachineId ?? region.id]) ?? []);
   const modes = ['expanded', 'collapsed', 'faded', 'hidden', 'compact'];
-  const displayOverrides: Record<string, DiagramViewState['displayOverrides'][string]> = {};
+  const displayOverrides: Record<string, DiagramViewState['displayOverrides'][string]> = Object.create(null);
   for (const [id, mode] of Object.entries(value.displayOverrides)) {
-    if ((validIds.size && !validIds.has(id)) || !modes.includes(mode as string)) return null;
+    if ((document && !validIds.has(id)) || !modes.includes(mode as string)) return null;
     displayOverrides[id] = mode as DiagramViewState['displayOverrides'][string];
   }
   const focusedSubmachineId = typeof value.focusedSubmachineId === 'string' ? value.focusedSubmachineId : undefined;
@@ -66,7 +67,8 @@ export function readWindowBootstrap(search: string, storage: KeyValueStorage): W
   const viewId = params.get('smdView') || `main-${sessionId}`;
   let focusedSubmachineId = params.get('submachine') || undefined;
   let document: StateMachineDocument | null = null;
-  const storedDocument = storage.getItem(`${DOCUMENT_STORAGE_PREFIX}${sessionId}`);
+  const read = (key: string) => { try { return storage.getItem(key); } catch { return null; } };
+  const storedDocument = read(`${DOCUMENT_STORAGE_PREFIX}${sessionId}`);
   if (storedDocument) {
     try { document = loadSavedDocument(storedDocument); } catch { /* Ignore a damaged shared snapshot and let the editor load a file/preset. */ }
   }
@@ -75,23 +77,25 @@ export function readWindowBootstrap(search: string, storage: KeyValueStorage): W
   }
 
   let view: DiagramViewState | undefined;
-  const storedView = storage.getItem(`${VIEW_STORAGE_PREFIX}${sessionId}:${viewId}`);
-  if (storedView) {
+  const storedView = read(`${VIEW_STORAGE_PREFIX}${sessionId}:${viewId}`);
+  if (storedView && document) {
     try {
       view = parseStoredView(JSON.parse(storedView), document) ?? undefined;
     } catch {
       // A damaged view preference should not prevent the underlying graph opening.
     }
   }
-  view ??= document?.presentation?.views[viewId];
+  const views = document?.presentation?.views;
+  if (views && Object.hasOwn(views, viewId)) view ??= views[viewId];
   if (view && focusedSubmachineId && view.focusedSubmachineId !== focusedSubmachineId) {
     view = { ...view, focusedSubmachineId };
   }
-  return { sessionId, viewId, focusedSubmachineId, document, view: view ?? defaultView(focusedSubmachineId) };
+  return { sessionId, viewId, focusedSubmachineId: view?.focusedSubmachineId ?? focusedSubmachineId,
+    document, view: view ?? defaultView(focusedSubmachineId), hasSavedView: Boolean(view) };
 }
 
 export function persistSharedDocument(storage: KeyValueStorage, sessionId: string, document: StateMachineDocument): void {
-  storage.setItem(`${DOCUMENT_STORAGE_PREFIX}${sessionId}`, exportDocument(document));
+  storage.setItem(`${DOCUMENT_STORAGE_PREFIX}${sessionId}`, JSON.stringify(document));
 }
 
 export function persistWindowView(storage: KeyValueStorage, sessionId: string, viewId: string, view: DiagramViewState): void {
@@ -100,9 +104,11 @@ export function persistWindowView(storage: KeyValueStorage, sessionId: string, v
 
 export function makeSubmachineWindowUrl(currentHref: string, sessionId: string, viewId: string, regionId: string): string {
   const url = new URL(currentHref);
-  url.searchParams.set('smdDoc', sessionId);
-  url.searchParams.set('smdView', viewId);
-  url.searchParams.set('submachine', regionId);
+  const params = url.protocol === 'file:' ? new URLSearchParams() : url.searchParams;
+  params.set('smdDoc', sessionId);
+  params.set('smdView', viewId);
+  params.set('submachine', regionId);
+  if (url.protocol === 'file:') url.hash = params.toString();
   return url.toString();
 }
 
@@ -115,4 +121,26 @@ export function documentForSave(document: StateMachineDocument, views: Record<st
       ...(activeViewId ? { activeViewId } : {}),
     },
   };
+}
+
+export function getBrowserStorage(): Storage | null {
+  try { return window.localStorage; } catch { return null; }
+}
+
+/** Save still works if the browser restricts storage or a single view is damaged. */
+export function collectViews(storage: Storage | null, sessionId: string, doc: StateMachineDocument) {
+  const views: Record<string, DiagramViewState> = Object.create(null);
+  if (!storage) return views;
+  const prefix = `${VIEW_STORAGE_PREFIX}${sessionId}:`;
+  try {
+    for (let i = 0; i < storage.length; i++) {
+      const key = storage.key(i);
+      if (!key?.startsWith(prefix)) continue;
+      try {
+        const view = parseStoredView(JSON.parse(storage.getItem(key) ?? 'null'), doc);
+        if (view) views[key.slice(prefix.length)] = view;
+      } catch { /* Skip only this entry. */ }
+    }
+  } catch { /* Keep the current view, supplied separately by the caller. */ }
+  return views;
 }

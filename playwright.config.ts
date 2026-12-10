@@ -1,4 +1,10 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { defineConfig } from '@playwright/test';
+
+const hasChrome = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA]
+  .some(base => base && existsSync(join(base, 'Google/Chrome/Application/chrome.exe')));
+const defaultChannel = process.platform === 'win32' ? (hasChrome ? 'chrome' : 'msedge') : undefined;
 
 export default defineConfig({
   testDir: './e2e',
@@ -7,17 +13,11 @@ export default defineConfig({
   timeout: 30_000,
   expect: { timeout: 5_000 },
   use: {
-    baseURL: 'http://127.0.0.1:4179',
+    baseURL: 'http://127.0.0.1:4187',
     browserName: 'chromium',
-    channel: process.env.PLAYWRIGHT_CHANNEL ?? (process.platform === 'win32' ? 'msedge' : undefined),
+    channel: process.env.PLAYWRIGHT_CHANNEL ?? defaultChannel,
     headless: true,
     trace: 'retain-on-failure',
   },
-  webServer: {
-    command: 'npm run dev -- --host 127.0.0.1 --port 4179 --strictPort',
-    url: 'http://127.0.0.1:4179',
-    // A groupctl isolated checkout must not reuse a server running another commit.
-    reuseExistingServer: false,
-    timeout: 60_000,
-  },
+  globalSetup: './e2e/server.ts',
 });

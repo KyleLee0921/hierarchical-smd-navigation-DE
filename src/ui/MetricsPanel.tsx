@@ -20,7 +20,7 @@ function reductionSummary({ crossingReductionCount: count, crossingReductionPerc
 export function MetricsPanel({ current, comparison }: MetricsPanelProps) {
   return (
     <aside className="metrics-panel" aria-label="排版數據">
-      <h2>目前圖形</h2>
+      <h2>完整圖形指標</h2>
       {current ? (
         <table>
           <tbody>
@@ -36,15 +36,15 @@ export function MetricsPanel({ current, comparison }: MetricsPanelProps) {
         <p className="hint">尚未載入圖形。</p>
       )}
 
-      <h2>Baseline vs. Sugiyama Optimized</h2>
+      <h2>排版比較</h2>
       {comparison ? (
         <>
           <table>
             <thead>
               <tr>
                 <th />
-                <th scope="col">Baseline</th>
-                <th scope="col">Optimized</th>
+                <th scope="col">原始</th>
+                <th scope="col">最佳化</th>
               </tr>
             </thead>
             <tbody>
@@ -61,7 +61,7 @@ export function MetricsPanel({ current, comparison }: MetricsPanelProps) {
           <p className="hint">這是排版當下的比較，之後的手動調整不計入。</p>
         </>
       ) : (
-        <p className="hint">載入範例、匯入外部 JSON 或按 Auto Layout 後顯示。載入儲存檔不會執行排版。</p>
+        <p className="hint">按「自動排版」可比較結果。載入儲存檔不會執行排版。</p>
       )}
     </aside>
   );

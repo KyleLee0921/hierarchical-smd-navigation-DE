@@ -1,7 +1,7 @@
 /** Document edits the UI performs. Pure functions over the §4 contract. */
-import type { Point, StateMachineDocument } from '../types/graph';
+import type { Point, StateMachineDocument, VisibleGraph } from '../types/graph';
 import { backend } from './backend';
-import { bentMidpoint, boxCenter, boxContains, selfLoopWaypoints } from './geometry';
+import { bentMidpoint, boxCenter, boxContains, modelPoint, selfLoopWaypoints } from './geometry';
 
 const NEW_NODE_SIZE = { width: 120, height: 50 };
 
@@ -17,15 +17,11 @@ function unusedNumber(doc: StateMachineDocument, prefix: string): number {
   return n;
 }
 
-/** Deepest region containing `point`, among those currently drawn as boxes. */
-function regionAt(doc: StateMachineDocument, point: Point): string | null {
-  const hits = backend.projectVisibleGraph(doc).regions.filter((region) => boxContains(region, point));
-  // Child regions sit inside their parent, so the deepest hit is nobody's parent.
-  return hits.find((region) => !hits.some((other) => other.parentId === region.id))?.id ?? null;
-}
-
-/** A new state centered on `center`, joining whatever region it was dropped into. */
-export function createState(doc: StateMachineDocument, center: Point): Created {
+// Only the current projection can tell which enclosure is under the pointer.
+export function createState(doc: StateMachineDocument, point: Point, graph: VisibleGraph = backend.projectVisibleGraph(doc), focus?: string): Created {
+  const hits = graph.regions.filter(region => region.displayMode !== 'hidden' && boxContains(region, point));
+  const region = hits.find(item => !hits.some(other => other.parentId === item.id));
+  const center = modelPoint(point, region?.coordinateTransform);
   const n = unusedNumber(doc, 'user-state-');
   const id = `user-state-${n}`;
   const x = center.x - NEW_NODE_SIZE.width / 2;
@@ -36,10 +32,9 @@ export function createState(doc: StateMachineDocument, center: Point): Created {
     x,
     y,
     ...NEW_NODE_SIZE,
-    regionId: regionAt(doc, center),
+    regionId: region?.id ?? focus ?? null,
   });
-  // moveNode owns the "grow the region around its child" rule.
-  return { id, doc: backend.moveNode(added, id, x, y) };
+  return { id, doc: added };
 }
 
 // A straight line would hide under an existing edge between the same two states,

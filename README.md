@@ -9,18 +9,33 @@ Groups D&E Combined Task 2 extends the imported state machine editor with hierar
 - The original Sugiyama layout, metrics, parser boundary, editor, and authorship information are retained from the starting project. Groups D&E changes live in this new repository.
 - No `LICENSE`/`NOTICE` file was present in the imported tree. No new license is asserted here; confirm the source repository's terms before redistributing outside the course project.
 
-## Install and run
+## 快速開始
 
-Requires Node.js 18+ and npm.
+這是以 D&E 的 `main` 提交 `a4b1b9299fa406b2d6910e7cf5300309351f5265` 為基礎的本機改版。保留原本的 React、TypeScript、SVG、Sugiyama 排版與評估模組。未合併分支 `acaeb68` 的訂單範例已收錄為 `fixtures/order-processing-3-level.json`，該分支的存檔可匯入。本版未直接合併另一套編輯器，也沒有更動任何團隊事件。
 
-```bash
-git clone https://github.com/KyleLee0921/hierarchical-smd-navigation-DE.git
-cd hierarchical-smd-navigation-DE
+**立即試用**　用桌面版 Chrome 開啟隨附的 `SMD-Editor.html`。不需要安裝套件或連線。使用獨立視窗時，請允許瀏覽器開啟彈出式視窗並使用本機儲存。若瀏覽器限制本機檔案共享，請改用下方開發伺服器。請用「儲存 JSON」保留正式檔案。
+
+**從原始碼啟動**　在解壓後含有 `package.json` 的目錄執行。建議使用 Node.js 22 或 24 與 npm，完整測試需 Node.js 20 以上。
+
+```sh
 npm ci
 npm run dev
 ```
 
-Vite prints the local URL (normally `http://localhost:5173`). Use the toolbar to load a preset or import a JSON graph. The three-level demonstration is `fixtures/hierarchical-navigation-3-level.json`; load it with **Import External JSON**.
+開啟 Vite 顯示的網址。執行 `npm run build` 產生網站版，執行 `npm run build:offline` 另產生 `dist/SMD-Editor.html`。網站版請由 HTTP 伺服器提供。直接雙擊時請選擇單檔版。
+
+![三層訂單範例與階層導覽](docs/images/workspace.png)
+
+## 課堂示範
+
+1. 開啟預設的「訂單處理 · 三層示範」。圖中有 11 個狀態與 10 條轉移。`ProcessOrder` 包含 `Payment`，有三條外部輸入、三條外部輸出。
+2. 在藍色虛線旁按右鍵，收合 `ProcessOrder`。檢查粗框與六條連線。拖動粗框，再展開，確認原來的位置和路徑仍在。
+3. 分別試用淡化、隱藏、恢復正常顯示。收合後改選「緊湊展開」，將游標移到內部節點上滾動滾輪。按「符合畫面」返回全圖。
+4. 點一下畫布後依序按 1、2、3。第 1 層看見收合的 `ProcessOrder`，第 2 層看見收合的 `Payment`，第 3 層顯示 `Authorize`、`Capture`。階層按鍵會重設本視窗的個別顯示模式，縮放比例維持不變。
+5. 在 `ProcessOrder` 的右鍵選單開新視窗，再從新視窗開啟 `Payment`。切換外部連線，移動節點並比較主視窗。節點編輯會在放開滑鼠後同步，各視窗的平移、縮放、層級與顯示模式獨立。
+6. 在子視窗「儲存 JSON」，回到主視窗「開啟存檔」。先還原匯出時的視圖，再由側欄選取其他已存視窗。另開文件會建立獨立工作階段。原視窗保留原文件。
+
+完整操作與限制請見 [第 19 節驗收對照表](docs/acceptance-matrix.md)。預設示範檔 `fixtures/order-workspace.json` 含手動配置。其他六份範例使用原有遞迴排版。可在「身分驗證 · 巢狀導覽」及「訂單處理 · 自動排版」進一步檢查三層巢狀子機。
 
 ## Navigation and editing
 
@@ -30,7 +45,7 @@ Vite prints the local URL (normally `http://localhost:5173`). Use the toolbar to
 - **Hide Submachine Contents**: keeps the boundary geometry, hides internal diagram elements, and displays boundary endpoints for external transitions.
 - **Show Submachine Normally**: restores the dotted boundary, contents, and geometry.
 - **Expand Compactly**: available from a collapsed proxy. It scales existing nested diagram geometry into the proxy; **Expand Submachine** restores full-size display. Switching modes never runs layout.
-- **Open in New Window**: opens the selected submachine in the same app with the same document identity. Each window keeps its own zoom, pan, hierarchy depth, focus, and external-connection setting. Browser `localStorage` shares the document snapshot; live concurrent editing/conflict resolution is not implemented.
+- **Open in New Window**: opens the selected submachine in the same app with the same document identity. Each window keeps its own zoom, pan, hierarchy depth, focus, and external-connection setting. Same-origin browser storage shares completed edits. Simultaneous changes may overwrite each other.
 - In a focused submachine window, **Show/Hide External Connections** toggles navigation placeholders. Placeholder metadata identifies the real outside state, transition, internal endpoint, direction, and containing submachine; placeholders are not behavioral states.
 - **Mouse wheel** zooms continuously at the pointer, up to 4096× for deeply compacted views. **Ctrl + Plus / Ctrl + Minus** zoom at the canvas center when the canvas has focus.
 - Drag a blank canvas area to pan. Drag a state to move it. Drag an edge label to move its presentation position. These operations use viewport and compact-transform coordinates.
@@ -52,29 +67,22 @@ The existing renderer and layout engine remain in use. New behavior is separated
 
 `StateMachineDocument.nodes`, `edges`, and region parent links remain the behavioral graph. A `RegionNode` retains stable `id` and `submachineId`, `parentId`, original bounds, `displayMode`, and a versioned `localLayout`. `TransitionEdge.source` and `.target` remain the original endpoint IDs; `labelPosition` and waypoints are presentation geometry. `VisibleGraph` is derived and may contain collapsed or boundary proxies. External placeholders exist only in a focused window's projection.
 
-`DiagramViewState` stores a window's viewport (`x`, `y`, `scale`), hierarchy depth, focused submachine, external connection visibility, and per-view display overrides. Save files keep the existing `schemaVersion: "1.0"` and add optional `presentation.version: 1` with independent views. An optional `presentation.activeViewId` identifies the exporting view so a fresh window restores the saved viewport, hierarchy depth, and display choices. Display overrides are window-local, while the behavioral document is shared. Older files without these additive fields load with defaults; saved geometry is not auto-laid out on load. Browser windows share the model using a document session key and store view settings separately.
+`DiagramViewState` stores a window's viewport (`x`, `y`, `scale`), hierarchy depth, focused submachine, external connection visibility, and per-view display overrides. Save files keep the existing `schemaVersion: "1.0"` and add optional `presentation.version: 1` with independent views. An optional `presentation.activeViewId` identifies the exporting view so a fresh window restores the saved viewport, hierarchy depth, and display choices. Display overrides are window-local, while the behavioral document is shared. Older files load with defaults. The alternate D&E schema 1.0 fields `navigation.windows`, `focusRegionId`, `modeOverrides`, `localLayout.edgeWaypoints` and `labelOffset` are normalized when opening a file. Exports use the main branch schema. Opening saved geometry does not run layout. Browser windows share the model using a document session key and store view settings separately.
 
 Compact mode intentionally uses a reversible `compact` display mode rather than adding a second nested graph. Its menu provides full Expand and Collapse to restore a normal view. Existing dimensions/coordinates and transition semantics are never rewritten by projection, zoom, pan, or display-mode changes.
 
-## Tests and checks
+## 測試與驗證
 
-```bash
+```sh
 npm run typecheck
 npm test
 npm run build
 npm run test:e2e
-py scripts/run_checks.py
 ```
 
-Model and integration tests run with Vitest. `e2e/navigation.spec.ts` contains four Playwright flows; run `npm run test:e2e` to exercise real browser interactions. On Windows the default browser channel is installed Microsoft Edge. Other systems default to Playwright Chromium (install it with `npx playwright install chromium` if necessary); `PLAYWRIGHT_CHANNEL` can select an installed channel. The test server uses port 4179 exclusively, so an unrelated Vite development server cannot be mistaken for the tested commit. `tests/model/hierarchicalDisplay.test.ts` covers multi-boundary transitions, mode reversibility, endpoint/model invariants, compact transforms, and depth levels. `tests/editor/windowSession.test.ts` covers shared document identity, separate views, submachine URL creation, and saved view contracts. `fixtures/hierarchical-navigation-3-level.json` is a three-level scenario with multiple incoming and outgoing transitions. See [`docs/acceptance-matrix.md`](docs/acceptance-matrix.md) for the requirement-to-test evidence record.
+若已安裝 Python 3.10 以上，也可以用 `python scripts/run_checks.py` 依序執行四項檢查。Windows 會優先選用已安裝的 Chrome，其次是 Edge。其他平台先執行 `npx playwright install chromium`。可用環境變數 `PLAYWRIGHT_CHANNEL` 指定瀏覽器，例如 PowerShell 的 `$env:PLAYWRIGHT_CHANNEL = 'chrome'`。測試程式在本機獨占連接埠 4187，並會在結束時關閉 Vite。
 
-## Known limits and review items
-
-- The user-provided Windows `py scripts/run_checks.py` log dated 2026-12-09 records a passing TypeScript check, 106/106 Vitest cases, a successful production build and 4/4 Playwright flows, including real multi-window navigation. All 28 mapped acceptance operations have passing automated evidence. Independent review and cross-group integration remain outstanding; the log does not identify a Git commit. See the acceptance matrix for evidence and limitations.
-- Secondary windows use same-origin browser `localStorage` and receive document storage events. Concurrent edits can overwrite one another; conflict resolution and real-time collaboration are outside this task.
-- External transition placeholders are a navigation aid, not executable states or a replacement for actual boundary ports.
-- No Process Algebra parser, behavior semantics, complete editor rewrite, automatic beautification, hierarchy editing, or automatic movement of neighboring states was added.
-- Transition routes redirected through proxies are display projections; path editing is disabled until the original endpoints are visible again.
+本機驗證紀錄、操作截圖、效能量測與範圍限制收錄於 [驗收對照表](docs/acceptance-matrix.md)。這份交付未推送到遠端，亦不代表其他組員已完成人工審核或正式發布。
 
 ## Existing project credit
 

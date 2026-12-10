@@ -223,6 +223,15 @@ test('submachine windows retain document identity, external placeholders and mai
   const nested = await nestedPromise;
   await nested.waitForLoadState();
   await expect(nested.locator('.diagram-canvas')).toBeVisible();
+  await expect(nested.locator('[data-node-id="password"]')).toBeVisible();
+  await expect(nested.locator('[data-node-id="local"]')).toBeVisible();
+  await expect(nested.locator('[data-edge-id="method-internal"]')).toHaveAttribute('data-display-target', 'local');
+  await expect(nested.locator('[data-external-transition-id="auth-internal"]')).toBeVisible();
+  await nested.getByRole('button', { name: 'Hierarchy 1' }).click();
+  await expect(nested.locator('[data-node-id="credentials"]')).toHaveClass(/collapsed-region/);
+  await expect(nested.locator('[data-node-id="password"]')).toBeVisible();
+  await expect(nested.locator('[data-edge-id="peripheral:enter-2"]')).toHaveAttribute('data-display-target', 'credentials');
+  await expect(child.locator('[data-node-id="local"]')).toBeVisible();
   await nested.close();
   await expect(child.locator('.diagram-canvas')).toBeVisible();
   await child.close();
@@ -281,4 +290,122 @@ test('expanded geometry and semantic endpoints survive collapse, pan, hide and r
   await expect(page.locator(region)).toHaveAttribute('stroke-dasharray', '6 4');
   expect(await svgGeometry(page, node)).toEqual(beforeNode);
   expect(await page.locator('[data-edge-id]').evaluateAll((edges) => edges.map((edge) => [edge.getAttribute('data-edge-id'), edge.getAttribute('data-original-source'), edge.getAttribute('data-original-target')]))).toEqual(beforeEndpoints);
+});
+
+test('nested edits synchronize once, then file replacement detaches only the importing window', async ({ page, context }) => {
+  await page.goto('/');
+  const popup = context.waitForEvent('page');
+  await page.getByRole('button', { name: '在新視窗開啟 Payment' }).click();
+  const child = await popup;
+  const childState = child.locator('[data-node-id="authorize"] rect');
+  const mainState = page.locator('[data-node-id="authorize"] rect');
+  await expect(childState).toBeVisible();
+  await child.getByRole('button', { name: 'Hide External Connections' }).click();
+  await child.locator('.diagram-canvas').focus();
+  await child.keyboard.press('Control+=');
+  const view = await viewportTransform(child);
+  const before = await mainState.getAttribute('x');
+  const bounds = (await childState.boundingBox())!;
+  await child.mouse.move(bounds.x + 15, bounds.y + 15);
+  await child.mouse.down();
+  await child.mouse.move(bounds.x + 36, bounds.y + 15, { steps: 6 });
+  await child.mouse.up();
+  await expect(mainState).not.toHaveAttribute('x', before!);
+  await expect(mainState).toHaveAttribute('x', (await childState.getAttribute('x'))!);
+
+  const download = child.waitForEvent('download');
+  await child.getByRole('button', { name: 'Save JSON' }).click();
+  const file = await (await download).path();
+  await page.getByLabel('Load Saved JSON').setInputFiles(file!);
+  await expect(page.getByRole('button', { name: 'Show External Connections' })).toBeVisible();
+  expect(await viewportTransform(page)).toEqual(view);
+  await expect(page.locator('[data-node-id="cart"]')).toHaveCount(0);
+  await expect(page.locator('.external-placeholder')).toHaveCount(0);
+  await page.reload();
+  expect(await viewportTransform(page)).toEqual(view);
+  const views = page.getByLabel('還原存檔中的視窗');
+  const mainOption = views.locator('option').filter({ hasText: '完整狀態機' });
+  await views.selectOption((await mainOption.getAttribute('value'))!);
+  await expect(page.locator('[data-node-id="cart"]')).toBeVisible();
+  await page.getByLabel('Import External JSON').setInputFiles(demoFile);
+  await expect(page.locator('[data-node-id="checking"]')).toBeVisible();
+  await expect(childState).toBeVisible();
+  expect(await viewportTransform(child)).toEqual(view);
+  expect(new URL(child.url()).searchParams.get('smdDoc')).not.toBe(new URL(page.url()).searchParams.get('smdDoc'));
+  await child.close();
+});
+
+test('nested compact bend deletion preserves the other model coordinates', async ({ page }) => {
+  await page.goto('/');
+  await rightClickBoundary(page, 'payment');
+  await page.getByRole('menuitem', { name: 'Collapse Submachine' }).click();
+  await rightClickProxy(page, 'payment');
+  await page.getByRole('menuitem', { name: 'Expand Compactly' }).click();
+  await rightClickBoundary(page, 'order');
+  await page.getByRole('menuitem', { name: 'Collapse Submachine' }).click();
+  await rightClickProxy(page, 'order');
+  await page.getByRole('menuitem', { name: 'Expand Compactly' }).click();
+  await expect(page.locator('.compact-region')).toHaveCount(2);
+  const edge = page.locator('[data-edge-id="approve"] .edge-line');
+  // Put the pointer on an internal edge, then zoom until waypoint handles are distinct.
+  const bounds = (await edge.boundingBox())!;
+  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  await page.mouse.wheel(0, -3300);
+  await expect.poll(async () => (await viewportTransform(page)).scale).toBeGreaterThan(50);
+  // A path's bounding box can include its arrowhead. Target its actual centerline.
+  const pointAt = (fraction: number) => edge.evaluate((element, t) => {
+    const path = element as SVGPathElement;
+    const point = path.getPointAtLength(path.getTotalLength() * t).matrixTransform(path.getScreenCTM()!);
+    return { x: point.x, y: point.y };
+  }, fraction);
+  const first = await pointAt(.35);
+  await page.mouse.dblclick(first.x, first.y);
+  await expect(page.locator('.waypoint')).toHaveCount(1);
+  const savedPoint = await page.locator('.waypoint').getAttribute('cy');
+  const second = await pointAt(.78);
+  await page.mouse.dblclick(second.x, second.y);
+  await expect(page.locator('.waypoint')).toHaveCount(2);
+  await page.locator('.waypoint').last().click({ button: 'right' });
+  await expect(page.locator('.waypoint')).toHaveCount(1);
+  expect(Number(await page.locator('.waypoint').getAttribute('cy'))).toBeCloseTo(Number(savedPoint), 6);
+});
+
+test('menu fits near lower right corner and can be operated with the keyboard', async ({ page }) => {
+  await page.setViewportSize({ width: 850, height: 560 });
+  await page.goto('/');
+  const box = (await page.locator('[data-region-id="order"] rect').boundingBox())!;
+  await page.mouse.click(box.x + box.width - 1, box.y + box.height - 8, { button: 'right' });
+  const menu = page.getByRole('menu');
+  const canvas = (await page.locator('.diagram-canvas').boundingBox())!;
+  const rect = (await menu.boundingBox())!;
+  expect(rect.x + rect.width).toBeLessThanOrEqual(canvas.x + canvas.width);
+  expect(rect.y + rect.height).toBeLessThanOrEqual(canvas.y + canvas.height);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-region-id="order"]')).toHaveClass(/faded/);
+  await expect(page.locator('.diagram-canvas')).toBeFocused();
+  await page.keyboard.press('1');
+  const proxy = page.locator('[data-node-id="order"] rect');
+  const initial = (await proxy.boundingBox())!;
+  await page.mouse.move(initial.x + 12, initial.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(initial.x + 43, initial.y + 22, { steps: 4 });
+  await page.mouse.up();
+  expect((await proxy.boundingBox())!.x - initial.x).toBeCloseTo(31, 0);
+  await page.keyboard.press('3');
+  expect((await page.locator('[data-region-id="order"] rect').boundingBox())!.x).toBeCloseTo(box.x, 2);
+});
+
+test('storage-restricted browser can navigate and export without crashing', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('Blocked'); } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Hierarchy 1' }).click();
+  await expect(page.locator('[data-node-id="order"]')).toHaveClass(/collapsed-region/);
+  await page.getByRole('button', { name: '在新視窗開啟 Payment' }).click();
+  await expect(page.getByRole('status').filter({ hasText: '瀏覽器未允許' })).toBeVisible();
+  const result = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Save JSON' }).click();
+  expect((await result).suggestedFilename()).toBe('state-machine-layout.json');
 });

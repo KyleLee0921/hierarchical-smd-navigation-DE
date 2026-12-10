@@ -75,8 +75,8 @@ export function clipToOutline(node: VisibleNode, toward: Point): Point {
   const dy = toward.y - center.y;
   if (dx === 0 && dy === 0) return center;
   const ratio = Math.min(node.width / 2 / Math.abs(dx), node.height / 2 / Math.abs(dy));
-  // ratio >= 1: `toward` is inside the node, so there is no outline to stop at.
-  return ratio >= 1 ? center : { x: center.x + dx * ratio, y: center.y + dy * ratio };
+  // ratio > 1: `toward` is inside the node, so there is no outline to stop at.
+  return ratio > 1 ? center : { x: center.x + dx * ratio, y: center.y + dy * ratio };
 }
 
 export function selfLoopWaypoints(node: Box, scale = 1): Point[] {
@@ -105,16 +105,22 @@ function fanOutRedirected(edges: VisibleEdge[], nodes: Map<string, VisibleNode>)
   for (const edge of edges) {
     if (!edge.isRedirected || edge.waypoints.length > 0) continue;
     const key = JSON.stringify([edge.displaySource, edge.displayTarget].sort());
-    groups.set(key, [...(groups.get(key) ?? []), edge]);
+    const group = groups.get(key) ?? [];
+    group.push(edge);
+    groups.set(key, group);
   }
   const bends = new Map<string, Point>();
   for (const [key, group] of groups) {
     // Measure from the same end for every edge, whichever way each one points.
     const [a, b] = (JSON.parse(key) as string[]).map((id) => nodes.get(id));
     if (group.length < 2 || !a || !b) continue;
+    // The midpoint of the two centers may lie inside a wide hidden region.
+    // Fan out over the visible gap so each arrow ends on the real boundary.
+    const start = clipToOutline(a, boxCenter(b));
+    const end = clipToOutline(b, boxCenter(a));
     group.forEach((edge, i) => {
       const offset = (i - (group.length - 1) / 2) * LANE_SPACING * (edge.coordinateTransform?.scale ?? 1);
-      bends.set(edge.id, bentMidpoint(boxCenter(a), boxCenter(b), offset));
+      bends.set(edge.id, bentMidpoint(start, end, offset));
     });
   }
   return bends;
@@ -140,11 +146,17 @@ export function drawEdges(graph: VisibleGraph): DrawnEdge[] {
 /** Everything "fit to view" has to show: the shapes, and the arrows along the bends they are drawn with. */
 export function contentBoxes(graph: VisibleGraph): Box[] {
   const arrows = drawEdges(graph).flatMap(({ points }) => points.map(({ x, y }) => ({ x, y, width: 0, height: 0 })));
-  return [...graph.nodes, ...graph.regions, ...arrows];
+  const labels = graph.edges.flatMap(e => e.labelPosition && e.label ? [{ ...e.labelPosition, width: 0, height: 0 }] : []);
+  return [...graph.nodes, ...graph.regions, ...arrows, ...labels];
 }
 
 export function polylinePath(points: Point[]): string {
   return points.map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`).join(' ');
+}
+
+/** Convert compact SVG coordinates back to the source document before editing. */
+export function modelPoint(point: Point, transform?: VisibleEdge['coordinateTransform']): Point {
+  return transform ? screenToWorld(transform, point) : { ...point };
 }
 
 function distanceToSegment(p: Point, a: Point, b: Point): number {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import orderProcessing from '../../fixtures/order-processing-3-level.json';
 import cyclesFeedback from '../../fixtures/cycles-feedback.json';
 import highCrossing from '../../fixtures/high-crossing.json';
 import linearBranch from '../../fixtures/linear-branch.json';
@@ -11,18 +12,21 @@ import { projectVisibleGraph } from '../../src/model/visibleProjection';
 import type { ExternalGraphInput } from '../../src/types/graph';
 
 describe('Full A + B + C End-to-End Integration', () => {
-  it('auto-discovers the 4 baseline fixtures and the 3-level navigation example', () => {
+  it('auto-discovers the 4 baseline fixtures and the navigation examples, including the saved workspace', () => {
     expect(presets.map((p) => p.name).sort()).toEqual([
       'cycles-feedback.json',
       'hierarchical-navigation-3-level.json',
       'high-crossing.json',
       'linear-branch.json',
       'nested-regions.json',
+      'order-processing-3-level.json',
+      'order-workspace.json',
     ]);
   });
 
-  it('auto-layouts all 5 fixtures with 0 node overlaps and crossing reduction on high-crossing', () => {
+  it('auto-layouts all 6 fixtures with 0 node overlaps and crossing reduction on high-crossing', () => {
     const cases: Array<[string, ExternalGraphInput]> = [
+      ['order-processing-3-level.json', orderProcessing as ExternalGraphInput],
       ['linear-branch.json', linearBranch as ExternalGraphInput],
       ['cycles-feedback.json', cyclesFeedback as ExternalGraphInput],
       ['high-crossing.json', highCrossing as ExternalGraphInput],

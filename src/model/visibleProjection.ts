@@ -1,339 +1,169 @@
 import type {
-  Point,
-  ProjectionOptions,
-  RegionNode,
-  StateMachineDocument,
-  SubmachineDisplayMode,
-  VisibleEdge,
-  VisibleGraph,
-  VisibleNode,
-  VisibleRegion,
+  Point, ProjectionOptions, RegionNode, StateMachineDocument, StateNode,
+  SubmachineDisplayMode, VisibleGraph, VisibleNode,
 } from '../types/graph';
 import { getRegionDisplayMode } from './graphModel';
 
-const DEFAULT_SUBMACHINE_WIDTH = 120;
-const DEFAULT_SUBMACHINE_HEIGHT = 50;
-
-function modeFor(region: RegionNode, depth: number, options: ProjectionOptions): SubmachineDisplayMode {
-  const override = options.displayOverrides?.[region.id]
-    ?? options.displayOverrides?.[region.submachineId ?? region.id];
-  if (override) return override;
-  if (options.hierarchyDepth && depth >= options.hierarchyDepth) return 'collapsed';
-  return getRegionDisplayMode(region);
+type Transform = NonNullable<VisibleNode['coordinateTransform']>;
+type Box = Point & { width: number; height: number };
+interface Scope {
+  /** Only ancestors within the current window, outermost first. */
+  path: string[];
+  barrier?: string;
+  transform?: Transform;
+  opacity: number;
 }
 
-function parentChain(start: string | null, regions: Map<string, RegionNode>): RegionNode[] {
-  const result: RegionNode[] = [];
-  const seen = new Set<string>();
-  let current = start;
-  while (current && !seen.has(current)) {
-    seen.add(current);
-    const region = regions.get(current);
-    if (!region) break;
-    result.push(region);
-    current = region.parentId;
-  }
-  return result;
+function projectPoint(p: Point, t?: Transform): Point {
+  return t ? { x: p.x * t.scale + t.x, y: p.y * t.scale + t.y } : { x: p.x, y: p.y };
 }
 
-function isInside(start: string | null, root: string, regions: Map<string, RegionNode>): boolean {
-  return parentChain(start, regions).some((region) => region.id === root);
+function projectBox(box: Box, t?: Transform) {
+  const scale = t?.scale ?? 1;
+  return { ...projectPoint(box, t), width: box.width * scale, height: box.height * scale, coordinateTransform: t };
 }
 
-function regionDepth(region: RegionNode, regions: Map<string, RegionNode>): number {
-  return parentChain(region.parentId, regions).length + 1;
-}
-
-function fadeOpacity(regionId: string | null, regions: Map<string, RegionNode>, modes: Map<string, SubmachineDisplayMode>, focus?: string): number {
-  return parentChain(regionId, regions).some((region) => region.id !== focus && modes.get(region.id) === 'faded') ? 0.24 : 1;
-}
-
-function hiddenAncestor(regionId: string | null, regions: Map<string, RegionNode>, modes: Map<string, SubmachineDisplayMode>, focus?: string): RegionNode | null {
-  const barriers = parentChain(regionId, regions).filter((region) => region.id !== focus && ['collapsed', 'hidden'].includes(modes.get(region.id) ?? 'expanded'));
-  return barriers.at(-1) ?? null;
-}
-
-function endpointProxy(
-  regionId: string | null,
-  otherRegionId: string | null,
-  nodeId: string,
-  regions: Map<string, RegionNode>,
-  modes: Map<string, SubmachineDisplayMode>,
-  focus?: string,
-): string {
-  const chain = parentChain(regionId, regions).filter((region) => region.id !== focus);
-  // The outermost visible barrier wins (including compact ancestors of hidden children).
-  const barrier = chain.filter((region) => {
-    const mode = modes.get(region.id);
-    return mode === 'collapsed' || mode === 'hidden' || (mode === 'compact' && !isInside(otherRegionId, region.id, regions));
-  }).at(-1);
-  return barrier?.id ?? nodeId;
-}
-
-function proxyNode(region: RegionNode, mode: 'collapsed' | 'compact'): VisibleNode {
+function proxyBox(region: RegionNode, transform?: Transform) {
   const center = region.collapsedPosition ?? { x: region.x + region.width / 2, y: region.y + region.height / 2 };
-  return {
-    id: region.id,
-    label: region.label ?? region.submachineId ?? region.id,
-    kind: mode === 'compact' ? 'compact-region' : 'collapsed-region',
-    displayMode: mode,
-    x: center.x - DEFAULT_SUBMACHINE_WIDTH / 2,
-    y: center.y - DEFAULT_SUBMACHINE_HEIGHT / 2,
-    width: DEFAULT_SUBMACHINE_WIDTH,
-    height: DEFAULT_SUBMACHINE_HEIGHT,
-    regionId: region.parentId,
-    sourceRegionId: region.id,
-  };
+  return projectBox({ x: center.x - 60, y: center.y - 25, width: 120, height: 50 }, transform);
 }
 
-function compactTransform(source: VisibleRegion, target: VisibleNode) {
-  const pad = 4 * (target.coordinateTransform?.scale ?? 1);
-  const scale = Math.max(Number.EPSILON, Math.min(
-    Math.max(Number.EPSILON, target.width - pad * 2) / Math.max(Number.EPSILON, source.width),
-    Math.max(Number.EPSILON, target.height - pad * 2) / Math.max(Number.EPSILON, source.height),
-  ));
+// The target is already in window world coordinates. This maps model geometry
+// directly into it, so descendants need only one transform, even at great depth.
+function compactTransform(region: RegionNode, target: ReturnType<typeof proxyBox>): Transform {
+  const parentScale = target.coordinateTransform?.scale ?? 1;
+  const scale = parentScale * Math.min(112 / Math.max(1, region.width), 42 / Math.max(1, region.height));
   return {
     scale,
-    x: target.x + (target.width - source.width * scale) / 2 - source.x * scale,
-    y: target.y + (target.height - source.height * scale) / 2 - source.y * scale,
+    x: target.x + (target.width - region.width * scale) / 2 - region.x * scale,
+    y: target.y + (target.height - region.height * scale) / 2 - region.y * scale,
   };
 }
 
-function projectCompactContents(
-  doc: StateMachineDocument,
-  graph: VisibleGraph,
-  modes: Map<string, SubmachineDisplayMode>,
-  regions: Map<string, RegionNode>,
-  focus?: string,
-): void {
-  const compactRegions = doc.regions
-    .filter((region) => modes.get(region.id) === 'compact' && region.id !== focus)
-    .sort((a, b) => regionDepth(a, regions) - regionDepth(b, regions));
-  const sourceEdges = new Map(doc.edges.map((edge) => [edge.id, edge]));
-  const sourceNodes = new Map(doc.nodes.map((node) => [node.id, node]));
-
-  for (const region of compactRegions) {
-    const visibleRegion = graph.regions.find((item) => item.id === region.id);
-    const target = graph.nodes.find((item) => item.id === region.id && item.kind === 'compact-region');
-    if (!visibleRegion || !target) continue;
-    const matrix = compactTransform(visibleRegion, target);
-    const transformPoint = (point: Point): Point => ({ x: point.x * matrix.scale + matrix.x, y: point.y * matrix.scale + matrix.y });
-
-    for (const node of graph.nodes) {
-      if (node.id !== region.id && isInside(node.regionId, region.id, regions)) {
-        const topLeft = transformPoint(node);
-        node.x = topLeft.x;
-        node.y = topLeft.y;
-        node.width *= matrix.scale;
-        node.height *= matrix.scale;
-        const previous = node.coordinateTransform ?? { scale: 1, x: 0, y: 0 };
-        node.coordinateTransform = {
-          scale: matrix.scale * previous.scale,
-          x: matrix.scale * previous.x + matrix.x,
-          y: matrix.scale * previous.y + matrix.y,
-        };
-      }
-    }
-    for (const child of graph.regions) {
-      if (child.id !== region.id && isInside(child.parentId, region.id, regions)) {
-        const topLeft = transformPoint(child);
-        child.x = topLeft.x;
-        child.y = topLeft.y;
-        child.width *= matrix.scale;
-        child.height *= matrix.scale;
-        const previous = child.coordinateTransform ?? { scale: 1, x: 0, y: 0 };
-        child.coordinateTransform = {
-          scale: matrix.scale * previous.scale,
-          x: matrix.scale * previous.x + matrix.x,
-          y: matrix.scale * previous.y + matrix.y,
-        };
-      }
-    }
-    for (const edge of graph.edges) {
-      const source = sourceEdges.get(edge.id);
-      const sourceNode = source && sourceNodes.get(source.source);
-      const targetNode = source && sourceNodes.get(source.target);
-      if (!sourceNode || !targetNode || !isInside(sourceNode.regionId, region.id, regions) || !isInside(targetNode.regionId, region.id, regions)) continue;
-      edge.waypoints = edge.waypoints.map(transformPoint);
-      if (edge.labelPosition) edge.labelPosition = transformPoint(edge.labelPosition);
-      const previous = edge.coordinateTransform ?? { scale: 1, x: 0, y: 0 };
-      edge.coordinateTransform = {
-        scale: matrix.scale * previous.scale,
-        x: matrix.scale * previous.x + matrix.x,
-        y: matrix.scale * previous.y + matrix.y,
-      };
-    }
+function displayMode(region: RegionNode, depth: number, options: ProjectionOptions): SubmachineDisplayMode {
+  const overrides = options.displayOverrides;
+  for (const id of [region.id, region.submachineId]) {
+    if (id && overrides && Object.hasOwn(overrides, id)) return overrides[id];
   }
-  graph.regions = graph.regions.filter((region) => region.displayMode !== 'compact');
+  return options.hierarchyDepth && depth >= options.hierarchyDepth ? 'collapsed' : getRegionDisplayMode(region);
 }
 
-function peripheralConnections(
-  doc: StateMachineDocument,
-  focusId: string,
-  includeExternal: boolean,
-  regions: Map<string, RegionNode>,
-  modes: Map<string, SubmachineDisplayMode>,
-  graph: VisibleGraph,
-): void {
-  if (!includeExternal) return;
-  const root = regions.get(focusId);
-  if (!root) return;
-  const nodeById = new Map(doc.nodes.map((node) => [node.id, node]));
-  const externalNodes = new Map<string, VisibleNode>();
-  const candidates = doc.edges.flatMap((edge) => {
-    const source = nodeById.get(edge.source);
-    const target = nodeById.get(edge.target);
-    if (!source || !target) return [];
-    const sourceInside = isInside(source.regionId, focusId, regions);
-    const targetInside = isInside(target.regionId, focusId, regions);
-    return sourceInside === targetInside ? [] : [{ edge, source, target, direction: targetInside ? 'incoming' as const : 'outgoing' as const }];
-  });
-
-  candidates.forEach(({ edge, source, target, direction }, index) => {
-    const external = direction === 'incoming' ? source : target;
-    const internal = direction === 'incoming' ? target : source;
-    const id = `external:${focusId}:${edge.id}`;
-    const placeholder: VisibleNode = {
-      id,
-      label: `${direction === 'incoming' ? 'From' : 'To'} ${external.label ?? external.id}`,
-      kind: 'external-placeholder',
-      x: direction === 'incoming' ? root.x - 150 : root.x + root.width + 30,
-      y: root.y + 28 + index * 52,
-      width: 120,
-      height: 38,
-      regionId: root.parentId,
-      external: {
-        originalExternalStateId: external.id,
-        originalTransitionId: edge.id,
-        internalEndpointId: internal.id,
-        direction,
-        containingSubmachineId: root.submachineId ?? root.id,
-      },
-    };
-    externalNodes.set(id, placeholder);
-    const sourceProxy = direction === 'incoming'
-      ? endpointProxy(source.regionId, target.regionId, source.id, regions, modes, focusId)
-      : endpointProxy(source.regionId, target.regionId, source.id, regions, modes, focusId);
-    const targetProxy = direction === 'incoming'
-      ? endpointProxy(target.regionId, source.regionId, target.id, regions, modes, focusId)
-      : endpointProxy(target.regionId, source.regionId, target.id, regions, modes, focusId);
-    const displayedSource = direction === 'incoming' ? id : sourceProxy;
-    const displayedTarget = direction === 'incoming' ? targetProxy : id;
-    graph.edges.push({
-      id: `peripheral:${edge.id}`,
-      originalSource: edge.source,
-      originalTarget: edge.target,
-      displaySource: displayedSource,
-      displayTarget: displayedTarget,
-      label: edge.label,
-      waypoints: [],
-      isRedirected: true,
-      isPeripheral: true,
-    });
-  });
-  graph.nodes.push(...externalNodes.values());
+function uniqueId(base: string, taken: Set<string>) {
+  let id = base;
+  while (taken.has(id)) id += ':';
+  taken.add(id);
+  return id;
 }
 
-/** Pure presentation projection. It never edits the document's graph or endpoints. */
+/** Derive a view without touching the semantic graph, geometry or layout engine. */
 export function projectVisibleGraph(doc: StateMachineDocument, options: ProjectionOptions = {}): VisibleGraph {
-  const regionMap = new Map<string, RegionNode>(doc.regions.map((region) => [region.id, region]));
-  const nodeMap = new Map(doc.nodes.map((node) => [node.id, node]));
-  const focus = options.focusedSubmachineId;
-  if (focus && !regionMap.has(focus)) throw new Error(`Unknown focused submachine: ${focus}`);
-  const focusDepth = focus ? regionDepth(regionMap.get(focus)!, regionMap) : 0;
+  const graph: VisibleGraph = { nodes: [], edges: [], regions: [] };
+  const rootId = options.focusedSubmachineId ?? null;
+  const root = doc.regions.find(r => r.id === rootId);
+  if (rootId !== null && !root) throw new Error(`Unknown focused submachine: ${rootId}`);
+  const children = new Map<string | null, RegionNode[]>();
+  for (const region of doc.regions) {
+    const list = children.get(region.parentId) ?? [];
+    list.push(region);
+    children.set(region.parentId, list);
+  }
+
+  // Start traversal *at* the chosen region. Its enclosing windows' barriers,
+  // fades and compact transforms must never hide or scale this window.
+  const scopes = new Map<string | null, Scope>([[rootId, { path: [], opacity: 1 }]]);
   const modes = new Map<string, SubmachineDisplayMode>();
-  for (const region of doc.regions) {
-    const relativeDepth = regionDepth(region, regionMap) - focusDepth;
-    const adjusted = focus && !isInside(region.parentId, focus, regionMap) && region.id !== focus ? 'collapsed' : undefined;
-    modes.set(region.id, adjusted ?? modeFor(region, Math.max(1, relativeDepth), options));
-  }
-  if (focus) modes.set(focus, 'expanded');
-
-  const visibleRegions: VisibleRegion[] = [];
-  const visibleNodes: VisibleNode[] = [];
-  const inFocus = (regionId: string | null) => !focus || isInside(regionId, focus, regionMap);
-
-  for (const region of doc.regions) {
-    if (focus && (region.id === focus || !isInside(region.parentId, focus, regionMap))) continue;
-    if (hiddenAncestor(region.parentId, regionMap, modes, focus)) continue;
-    const mode = modes.get(region.id) ?? 'expanded';
-    // Fade the enclosed diagram, while keeping its own solid boundary legible.
-    const opacity = fadeOpacity(region.parentId, regionMap, modes, focus);
-    if (mode === 'collapsed' || mode === 'compact') visibleNodes.push({ ...proxyNode(region, mode), opacity });
-    if (mode !== 'collapsed') visibleRegions.push({
-      id: region.id,
-      label: region.label ?? region.submachineId ?? region.id,
-      parentId: region.parentId,
-      x: region.x,
-      y: region.y,
-      width: region.width,
-      height: region.height,
-      displayMode: mode,
-      opacity,
-    });
-    if (mode === 'hidden') visibleNodes.push({
-      id: region.id,
-      label: region.label ?? region.id,
-      kind: 'boundary-proxy',
-      displayMode: 'hidden',
-      x: region.x,
-      y: region.y,
-      width: region.width,
-      height: region.height,
-      regionId: region.parentId,
-      sourceRegionId: region.id,
-      opacity: 0,
-    });
+  for (const [parentId, parent] of scopes) {
+    for (const region of children.get(parentId) ?? []) {
+      const { id } = region;
+      if (scopes.has(id)) throw new Error(`Cyclic hierarchy at ${id}`);
+      if (parent.barrier) {
+        scopes.set(id, parent);
+        continue;
+      }
+      const path = [...parent.path, id];
+      const mode = displayMode(region, path.length, options);
+      modes.set(id, mode);
+      const common = { id, label: region.label ?? region.submachineId ?? id, displayMode: mode, opacity: parent.opacity };
+      let transform = parent.transform;
+      if (mode === 'collapsed' || mode === 'compact') {
+        const box = proxyBox(region, parent.transform);
+        graph.nodes.push({ ...common, ...box, sourceRegionId: id, regionId: parentId,
+          kind: mode === 'compact' ? 'compact-region' : 'collapsed-region' });
+        if (mode === 'compact') transform = compactTransform(region, box);
+      } else {
+        const box = projectBox(region, parent.transform);
+        graph.regions.push({ ...common, ...box, parentId });
+        if (mode === 'hidden') graph.nodes.push({ ...common, ...box, kind: 'boundary-proxy',
+          regionId: parentId, sourceRegionId: id, opacity: 0 });
+      }
+      scopes.set(id, { path, transform, opacity: mode === 'faded' ? 0.24 : parent.opacity,
+        barrier: mode === 'collapsed' || mode === 'hidden' ? id : undefined });
+    }
   }
 
+  const nodes = new Map(doc.nodes.map(n => [n.id, n]));
   for (const node of doc.nodes) {
-    if (!inFocus(node.regionId) || hiddenAncestor(node.regionId, regionMap, modes, focus)) continue;
-    visibleNodes.push({
-      id: node.id,
-      label: node.label,
-      kind: 'state',
-      x: node.x,
-      y: node.y,
-      width: node.width,
-      height: node.height,
-      regionId: node.regionId,
-      isUserCreated: node.isUserCreated,
-      opacity: fadeOpacity(node.regionId, regionMap, modes, focus),
-    });
+    const scope = scopes.get(node.regionId);
+    if (!scope || scope.barrier) continue;
+    graph.nodes.push({ ...node, ...projectBox(node, scope.transform), kind: 'state', opacity: scope.opacity });
   }
 
-  const visibleEdges: VisibleEdge[] = [];
+  // Compact regions own their crossing edges. Internal edges use the transform
+  // and fade of the deepest scope shared by their two endpoints.
+  const endpoint = (node: StateNode, scope: Scope, commonDepth: number) => {
+    for (let i = commonDepth; i < scope.path.length; i++) {
+      const id = scope.path[i];
+      if (modes.get(id) === 'compact') return id;
+    }
+    return scope.barrier ?? node.id;
+  };
+  const nodeIds = new Set([...nodes.keys(), ...scopes.keys()].filter((id): id is string => id !== null));
+  const edgeIds = new Set(doc.edges.map(e => e.id));
+  const sides: Record<'incoming' | 'outgoing', VisibleNode[]> = { incoming: [], outgoing: [] };
   for (const edge of doc.edges) {
-    const source = nodeMap.get(edge.source);
-    const target = nodeMap.get(edge.target);
+    const source = nodes.get(edge.source);
+    const target = nodes.get(edge.target);
     if (!source || !target) continue;
-    const sourceInsideFocus = inFocus(source.regionId);
-    const targetInsideFocus = inFocus(target.regionId);
-    if (!sourceInsideFocus || !targetInsideFocus) continue;
-    const sourceHidden = hiddenAncestor(source.regionId, regionMap, modes, focus);
-    const targetHidden = hiddenAncestor(target.regionId, regionMap, modes, focus);
-    if (sourceHidden && targetHidden && sourceHidden.id === targetHidden.id) continue;
-    const displaySource = endpointProxy(source.regionId, target.regionId, edge.source, regionMap, modes, focus);
-    const displayTarget = endpointProxy(target.regionId, source.regionId, edge.target, regionMap, modes, focus);
-    visibleEdges.push({
-      id: edge.id,
-      originalSource: edge.source,
-      originalTarget: edge.target,
-      displaySource,
-      displayTarget,
-      label: edge.label,
-      labelPosition: displaySource === edge.source && displayTarget === edge.target && edge.labelPosition ? { ...edge.labelPosition } : undefined,
-      waypoints: displaySource === edge.source && displayTarget === edge.target
-        ? edge.waypoints.map((point) => ({ ...point }))
-        : [],
-      isRedirected: displaySource !== edge.source || displayTarget !== edge.target,
-      isUserCreated: edge.isUserCreated,
-      opacity: Math.min(fadeOpacity(source.regionId, regionMap, modes, focus), fadeOpacity(target.regionId, regionMap, modes, focus)),
+    const a = scopes.get(source.regionId);
+    const b = scopes.get(target.regionId);
+    const original = { originalSource: edge.source, originalTarget: edge.target, label: edge.label };
+    if (!a || !b) {
+      if (!root || (!a && !b) || options.showExternalConnections === false) continue;
+      const direction = a ? 'outgoing' : 'incoming';
+      const outside = a ? target : source;
+      const inside = a ? source : target;
+      const internalId = endpoint(inside, (a ?? b)!, 0);
+      const id = uniqueId(`external:${root.id}:${edge.id}`, nodeIds);
+      const placeholder: VisibleNode = {
+        id, kind: 'external-placeholder', label: `${a ? 'To' : 'From'} ${outside.label ?? outside.id}`,
+        x: a ? root.x + root.width + 52 : root.x - 172, y: 0, width: 120, height: 38, regionId: root.parentId,
+        external: { originalExternalStateId: outside.id, originalTransitionId: edge.id,
+          internalEndpointId: inside.id, direction, containingSubmachineId: root.submachineId ?? root.id },
+      };
+      sides[direction].push(placeholder);
+      graph.nodes.push(placeholder);
+      graph.edges.push({ ...original, id: uniqueId(`peripheral:${edge.id}`, edgeIds), isPeripheral: true,
+        displaySource: a ? internalId : id, displayTarget: a ? id : internalId, waypoints: [], isRedirected: true });
+      continue;
+    }
+    if (a.barrier && a.barrier === b.barrier) continue;
+    let depth = 0;
+    while (depth < a.path.length && a.path[depth] === b.path[depth]) depth++;
+    const shared = scopes.get(depth ? a.path[depth - 1] : rootId)!;
+    const displaySource = endpoint(source, a, depth);
+    const displayTarget = endpoint(target, b, depth);
+    const isRedirected = displaySource !== edge.source || displayTarget !== edge.target;
+    graph.edges.push({
+      ...original, id: edge.id, displaySource, displayTarget, isRedirected,
+      isUserCreated: edge.isUserCreated, coordinateTransform: shared.transform, opacity: shared.opacity,
+      labelPosition: !isRedirected && edge.labelPosition ? projectPoint(edge.labelPosition, shared.transform) : undefined,
+      waypoints: isRedirected ? [] : edge.waypoints.map(p => projectPoint(p, shared.transform)),
     });
   }
-
-  const graph: VisibleGraph = { nodes: visibleNodes, edges: visibleEdges, regions: visibleRegions };
-  if (focus) peripheralConnections(doc, focus, options.showExternalConnections ?? true, regionMap, modes, graph);
-  projectCompactContents(doc, graph, modes, regionMap, focus);
+  if (root) for (const side of Object.values(sides)) {
+    side.forEach((node, i) => {
+      node.y = root.y + (root.height - node.height) / 2 + (i - (side.length - 1) / 2) * 60;
+    });
+  }
   return graph;
 }

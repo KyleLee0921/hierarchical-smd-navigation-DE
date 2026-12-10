@@ -43,7 +43,8 @@ function parseDisplayMode(value: unknown, context: string): SubmachineDisplayMod
 
 function parseLocalLayout(raw: unknown, regionId: string): RegionNode['localLayout'] {
   if (raw === undefined) return undefined;
-  if (!isRecord(raw) || raw.version !== 1 || !isRecord(raw.nodes) || !isRecord(raw.regions) || !isRecord(raw.transitions)) {
+  const bends = isRecord(raw) ? raw.transitions ?? raw.edgeWaypoints : undefined;
+  if (!isRecord(raw) || raw.version !== 1 || !isRecord(raw.nodes) || !isRecord(raw.regions) || !isRecord(bends)) {
     throw new Error(`Invalid localLayout for region ${regionId}`);
   }
   const parseBoxes = (value: Record<string, unknown>, label: string) => Object.fromEntries(Object.entries(value).map(([id, rawBox]) => {
@@ -52,17 +53,27 @@ function parseLocalLayout(raw: unknown, regionId: string): RegionNode['localLayo
     }
     return [id, { x: rawBox.x, y: rawBox.y, width: rawBox.width, height: rawBox.height }];
   }));
-  const transitions = Object.fromEntries(Object.entries(raw.transitions).map(([id, points]) => {
+  const transitions = Object.fromEntries(Object.entries(bends).map(([id, points]) => {
     if (!Array.isArray(points)) throw new Error(`Invalid localLayout transition ${id} in region ${regionId}`);
     return [id, points.map((point, index) => parsePoint(point, `localLayout ${regionId}.${id}[${index}]`))];
   }));
   return { version: 1, nodes: parseBoxes(raw.nodes, 'node'), regions: parseBoxes(raw.regions, 'region'), transitions };
 }
 
+// The parallel D&E implementation (acaeb68) also wrote schema 1.0. Normalize
+// its additive fields at the import boundary and run the same validation.
+function migrateNavigation(raw: unknown): unknown {
+  if (!isRecord(raw) || !isRecord(raw.windows)) return raw;
+  const views = Object.fromEntries(Object.entries(raw.windows).map(([id, view]) => [
+    id, isRecord(view) ? { ...view, focusedSubmachineId: view.focusRegionId ?? undefined, displayOverrides: view.modeOverrides } : view,
+  ]));
+  return { version: raw.version, views, activeViewId: raw.activeWindowId };
+}
+
 function parsePresentation(raw: unknown, regionIds: Set<string>, submachineIds: Set<string>): PresentationState | undefined {
   if (raw === undefined) return undefined;
   if (!isRecord(raw) || raw.version !== 1 || !isRecord(raw.views)) throw new Error('Invalid presentation state');
-  const views: Record<string, DiagramViewState> = {};
+  const views: Record<string, DiagramViewState> = Object.create(null);
   for (const [viewId, value] of Object.entries(raw.views)) {
     if (!isRecord(value) || !isRecord(value.viewport) || !isFiniteNumber(value.viewport.x) || !isFiniteNumber(value.viewport.y) || !isFiniteNumber(value.viewport.scale) || value.viewport.scale <= 0 || value.viewport.scale > MAX_DIAGRAM_ZOOM) {
       throw new Error(`Invalid viewport for view ${viewId}`);
@@ -72,7 +83,7 @@ function parsePresentation(raw: unknown, regionIds: Set<string>, submachineIds: 
     }
     const focusedSubmachineId = typeof value.focusedSubmachineId === 'string' ? value.focusedSubmachineId : undefined;
     if (focusedSubmachineId && !regionIds.has(focusedSubmachineId)) throw new Error(`Unknown focused submachine ${focusedSubmachineId}`);
-    const displayOverrides: Record<string, SubmachineDisplayMode> = {};
+    const displayOverrides: Record<string, SubmachineDisplayMode> = Object.create(null);
     for (const [id, mode] of Object.entries(value.displayOverrides)) {
       if (!regionIds.has(id) && !submachineIds.has(id)) throw new Error(`Unknown submachine override ${id}`);
       const parsedMode = parseDisplayMode(mode, `view ${viewId}.${id}`);
@@ -463,12 +474,13 @@ export function loadSavedDocument(rawJson: string | unknown): StateMachineDocume
       throw new Error(`Edge ${e.id} references unknown source/target node`);
     }
 
+    const labelPosition = e.labelPosition ?? e.labelOffset;
     return {
       id: e.id,
       source: e.source,
       target: e.target,
       label: typeof e.label === 'string' ? e.label : undefined,
-      labelPosition: e.labelPosition ? parsePoint(e.labelPosition, `edge ${e.id}.labelPosition`) : undefined,
+      labelPosition: labelPosition ? parsePoint(labelPosition, `edge ${e.id}.labelPosition`) : undefined,
       waypoints: e.waypoints.map((wp, wIdx) =>
         parsePoint(wp, `edge ${e.id}.waypoints[${wIdx}]`),
       ),
@@ -483,7 +495,7 @@ export function loadSavedDocument(rawJson: string | unknown): StateMachineDocume
     edges,
     regions,
     metadata: isRecord(parsed.metadata) ? { ...parsed.metadata } : undefined,
-    presentation: parsePresentation(parsed.presentation, regionIds, new Set(regions.map((region) => region.submachineId ?? region.id))),
+    presentation: parsePresentation(parsed.presentation ?? migrateNavigation(parsed.navigation), regionIds, new Set(regions.map((region) => region.submachineId ?? region.id))),
   };
   return regions.every((region) => region.localLayout !== undefined) ? document : captureLocalLayouts(document);
 }

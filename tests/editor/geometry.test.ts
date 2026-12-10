@@ -152,3 +152,12 @@ describe('edges', () => {
     expect(drawn.waypoints.every((point) => point.y < box.y)).toBe(true);
   });
 });
+
+it('keeps parallel crossing arrows on the visible outline of a wide hidden region', () => {
+  const hidden: VisibleNode = { ...box, id: 'hidden', x: 150, y: -80, width: 900, height: 200, kind: 'boundary-proxy' };
+  const drawn = drawEdges({ regions: [], nodes: [box, hidden], edges: ['first', 'second'].map(id => ({
+    id, displaySource: 'n', displayTarget: 'hidden', originalSource: 'n', originalTarget: id, isRedirected: true, waypoints: [],
+  })) });
+  expect(drawn.map(item => item.points.at(-1)!.x)).toEqual([150, 150]);
+  expect(drawn[0].points.at(-1)!.y).not.toBe(drawn[1].points.at(-1)!.y);
+});

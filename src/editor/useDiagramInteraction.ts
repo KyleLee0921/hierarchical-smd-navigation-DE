@@ -8,10 +8,12 @@ import { backend } from './backend';
 import type { CanvasHandlers } from './DiagramCanvas';
 import { createState, createTransition, dragNode, insertAt, removeAt, replaceAt } from './editorActions';
 import {
+  boxContains,
   contentBoxes,
   drawEdges,
   distanceToBoxBoundary,
   fitViewport,
+  modelPoint,
   nearestSegmentIndex,
   nearestRegionBoundary,
   screenToWorld,
@@ -96,9 +98,11 @@ export function useDiagramInteraction(
 
   const setHierarchyDepth = useCallback((depth: 1 | 2 | 3) => {
     setHierarchyDepthState(depth);
+    setSelection(null);
+    setPendingSource(null);
     // Explicit depth commands replace local manual modes, not the shared document.
     const byId = new Map(doc?.regions.map((region) => [region.id, region]) ?? []);
-    const overrides: Record<string, SubmachineDisplayMode> = {};
+    const overrides: Record<string, SubmachineDisplayMode> = Object.create(null);
     for (const region of byId.values()) {
       let level = 1;
       for (let parent = region.parentId; parent && parent !== focusedSubmachineId; parent = byId.get(parent)?.parentId ?? null) level++;
@@ -140,7 +144,7 @@ export function useDiagramInteraction(
     (edgeId: string, index: number) => {
       const drawn = drawEdges(graph).find((item) => item.edge.id === edgeId);
       if (!doc || !drawn || drawn.edge.isRedirected) return;
-      setDoc(backend.updateEdgeWaypoints(doc, edgeId, removeAt(drawn.waypoints, index)));
+      setDoc(backend.updateEdgeWaypoints(doc, edgeId, removeAt(drawn.waypoints, index).map(p => modelPoint(p, drawn.edge.coordinateTransform))));
       setSelection({ type: 'edge', id: edgeId, waypoint: null });
     },
     [doc, graph, setDoc],
@@ -197,10 +201,12 @@ export function useDiagramInteraction(
     window.addEventListener('pointermove', apply);
     window.addEventListener('pointerup', finish);
     window.addEventListener('pointercancel', abort);
+    window.addEventListener('blur', abort);
     return () => {
       window.removeEventListener('pointermove', apply);
       window.removeEventListener('pointerup', finish);
       window.removeEventListener('pointercancel', abort);
+      window.removeEventListener('blur', abort);
     };
   }, [setDoc]);
 
@@ -223,6 +229,7 @@ export function useDiagramInteraction(
         return;
       }
       if (event.key === 'Escape') {
+        if (menu) focusCanvas();
         reset();
       } else if (
         (event.key === 'Delete' || event.key === 'Backspace') &&
@@ -235,7 +242,7 @@ export function useDiagramInteraction(
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selection, deleteWaypoint, reset, setHierarchyDepth]);
+  }, [selection, deleteWaypoint, reset, setHierarchyDepth, menu]);
 
   // React registers wheel listeners as passive, which cannot stop page scroll/zoom.
   useEffect(() => {
@@ -246,7 +253,8 @@ export function useDiagramInteraction(
       const rect = svg.getBoundingClientRect();
       const anchor = { x: event.clientX - rect.left, y: event.clientY - rect.top };
       setMenu(null);
-      setViewport((view) => zoomAt(view, anchor, Math.exp(-event.deltaY * 0.0015)));
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? rect.height : 1;
+      setViewport((view) => zoomAt(view, anchor, Math.exp(-event.deltaY * unit * 0.0015)));
     };
     svg.addEventListener('wheel', onWheel, { passive: false });
     return () => svg.removeEventListener('wheel', onWheel);
@@ -295,7 +303,12 @@ export function useDiagramInteraction(
       focusCanvas();
       setMenu(null);
       if (mode === 'add-state' && doc) {
-        const created = createState(doc, screenToWorld(viewport, canvasPoint(event)));
+        const point = screenToWorld(viewport, canvasPoint(event));
+        if (graph.regions.some(r => r.displayMode === 'hidden' && boxContains(r, point))) {
+          notify('請先恢復子機內容，再新增狀態。');
+          return;
+        }
+        const created = createState(doc, point, graph, focusedSubmachineId);
         setDoc(created.doc);
         setSelection({ type: 'node', id: created.id });
         setMode('select');
@@ -348,20 +361,14 @@ export function useDiagramInteraction(
         node.kind === 'state'
           ? {
               kind: 'node', id: node.id,
-              origin: {
-                x: (node.x - (node.coordinateTransform?.x ?? 0)) / (node.coordinateTransform?.scale ?? 1),
-                y: (node.y - (node.coordinateTransform?.y ?? 0)) / (node.coordinateTransform?.scale ?? 1),
-              },
+              origin: modelPoint(node, node.coordinateTransform),
               transformScale: node.coordinateTransform?.scale ?? 1,
               doc, ...dragStart(event),
             }
           : {
               kind: 'region-proxy',
               id: node.sourceRegionId ?? node.id,
-              origin: {
-                x: (node.x - (node.coordinateTransform?.x ?? 0)) / (node.coordinateTransform?.scale ?? 1),
-                y: (node.y - (node.coordinateTransform?.y ?? 0)) / (node.coordinateTransform?.scale ?? 1),
-              },
+              origin: modelPoint(node, node.coordinateTransform),
               transformScale: node.coordinateTransform?.scale ?? 1,
               doc,
               ...dragStart(event),
@@ -402,13 +409,8 @@ export function useDiagramInteraction(
       if (!doc || !drawn || mode !== 'select' || edge.isRedirected) return;
       const point = screenToWorld(viewport, canvasPoint(event));
       const index = nearestSegmentIndex(drawn.points, point);
-      const transform = edge.coordinateTransform ?? { scale: 1, x: 0, y: 0 };
-      const modelPoint = { x: (point.x - transform.x) / transform.scale, y: (point.y - transform.y) / transform.scale };
-      const modelWaypoints = drawn.waypoints.map((waypoint) => ({
-        x: (waypoint.x - transform.x) / transform.scale,
-        y: (waypoint.y - transform.y) / transform.scale,
-      }));
-      setDoc(backend.updateEdgeWaypoints(doc, edge.id, insertAt(modelWaypoints, index, modelPoint)));
+      const waypoints = drawn.waypoints.map(p => modelPoint(p, edge.coordinateTransform));
+      setDoc(backend.updateEdgeWaypoints(doc, edge.id, insertAt(waypoints, index, modelPoint(point, edge.coordinateTransform))));
       setSelection({ type: 'edge', id: edge.id, waypoint: index });
     },
 
@@ -418,10 +420,7 @@ export function useDiagramInteraction(
       event.stopPropagation();
       focusCanvas();
       const transform = edge.coordinateTransform ?? { scale: 1, x: 0, y: 0 };
-      const origin = {
-        x: (displayPosition.x - transform.x) / transform.scale,
-        y: (displayPosition.y - transform.y) / transform.scale,
-      };
+      const origin = modelPoint(displayPosition, transform);
       setMenu(null);
       setSelection({ type: 'edge', id: edge.id, waypoint: null });
       drag.current = { kind: 'edge-label', edgeId: edge.id, origin, transformScale: transform.scale, doc, ...dragStart(event) };
@@ -434,10 +433,7 @@ export function useDiagramInteraction(
       setMenu(null);
       setSelection({ type: 'edge', id: edge.id, waypoint: index });
       const transform = edge.coordinateTransform ?? { scale: 1, x: 0, y: 0 };
-      const modelWaypoints = waypoints.map((waypoint) => ({
-        x: (waypoint.x - transform.x) / transform.scale,
-        y: (waypoint.y - transform.y) / transform.scale,
-      }));
+      const modelWaypoints = waypoints.map(p => modelPoint(p, transform));
       drag.current = { kind: 'waypoint', edgeId: edge.id, index, waypoints: modelWaypoints, transformScale: transform.scale, doc, ...dragStart(event) };
     },
 
@@ -450,6 +446,7 @@ export function useDiagramInteraction(
 
   const runMenuAction = (action: ContextAction) => {
     if (!doc || !menu) return;
+    focusCanvas();
     const modeByAction: Partial<Record<ContextAction, SubmachineDisplayMode>> = {
       collapse: 'collapsed',
       expand: 'expanded',
@@ -481,7 +478,15 @@ export function useDiagramInteraction(
     });
   };
 
+  const zoomBy = (factor: number) => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (rect) setViewport(view => zoomAt(view, { x: rect.width / 2, y: rect.height / 2 }, factor));
+    focusCanvas();
+  };
+
   return {
+    zoomBy,
+    dismissMenu: () => setMenu(null),
     svgRef,
     graph,
     viewport,

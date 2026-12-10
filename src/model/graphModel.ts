@@ -1,6 +1,7 @@
 import type {
   Point,
   RegionNode,
+  LocalLayoutSnapshot,
   SubmachineDisplayMode,
   StateMachineDocument,
   StateNode,
@@ -16,7 +17,7 @@ function clonePoint(p: Point): Point {
   return { x: p.x, y: p.y };
 }
 
-function cloneDocument(doc: StateMachineDocument): StateMachineDocument {
+function cloneDocument(doc: StateMachineDocument, recapture = false): StateMachineDocument {
   return {
     schemaVersion: doc.schemaVersion,
     layoutApplied: doc.layoutApplied,
@@ -28,7 +29,7 @@ function cloneDocument(doc: StateMachineDocument): StateMachineDocument {
     regions: doc.regions.map((r) => ({
       ...r,
       collapsedPosition: r.collapsedPosition ? clonePoint(r.collapsedPosition) : undefined,
-      localLayout: r.localLayout ? {
+      localLayout: !recapture && r.localLayout ? {
         version: 1,
         nodes: Object.fromEntries(Object.entries(r.localLayout.nodes).map(([id, box]) => [id, { ...box }])),
         regions: Object.fromEntries(Object.entries(r.localLayout.regions).map(([id, box]) => [id, { ...box }])),
@@ -68,7 +69,7 @@ function ensureEnclosingRegions(
   while (currentId && !visited.has(currentId)) {
     visited.add(currentId);
     const region = regionMap.get(currentId);
-    if (!region || region.collapsed) {
+    if (!region) {
       break;
     }
 
@@ -108,7 +109,7 @@ export function moveNode(
   x: number,
   y: number,
 ): StateMachineDocument {
-  const next = cloneDocument(doc);
+  const next = cloneDocument(doc, true);
   const target = next.nodes.find((n) => n.id === nodeId);
   if (target) {
     target.x = x;
@@ -143,7 +144,7 @@ export function updateEdgeWaypoints(
   edgeId: string,
   waypoints: Point[],
 ): StateMachineDocument {
-  const next = cloneDocument(doc);
+  const next = cloneDocument(doc, true);
   const edge = next.edges.find((e) => e.id === edgeId);
   if (!edge) {
     throw new Error(`Edge not found: ${edgeId}`);
@@ -153,11 +154,8 @@ export function updateEdgeWaypoints(
 }
 
 export function moveEdgeLabel(doc: StateMachineDocument, edgeId: string, position: Point): StateMachineDocument {
-  const next = cloneDocument(doc);
-  const edge = next.edges.find((item) => item.id === edgeId);
-  if (!edge) throw new Error(`Edge not found: ${edgeId}`);
-  edge.labelPosition = clonePoint(position);
-  return captureLocalLayouts(next);
+  if (!doc.edges.some(edge => edge.id === edgeId)) throw new Error(`Edge not found: ${edgeId}`);
+  return { ...doc, edges: doc.edges.map(edge => edge.id === edgeId ? { ...edge, labelPosition: clonePoint(position) } : edge) };
 }
 
 /**
@@ -176,7 +174,7 @@ export function addNode(
   if (node.regionId !== null && !doc.regions.some((r) => r.id === node.regionId)) {
     throw new Error(`Region not found for node ${node.id}: ${node.regionId}`);
   }
-  const next = cloneDocument(doc);
+  const next = cloneDocument(doc, true);
   const created: StateNode = {
     ...node,
     isUserCreated: true,
@@ -202,7 +200,7 @@ export function addEdge(
   if (!doc.nodes.some((n) => n.id === edge.target)) {
     throw new Error(`Edge target node not found: ${edge.target}`);
   }
-  const next = cloneDocument(doc);
+  const next = cloneDocument(doc, true);
   next.edges.push({
     ...edge,
     waypoints: edge.waypoints.map(clonePoint),
@@ -277,33 +275,49 @@ export function setRegionDisplayMode(
 /** Captures each submachine's layout in coordinates relative to its own boundary. */
 export function captureLocalLayouts(doc: StateMachineDocument): StateMachineDocument {
   const regionsById = new Map(doc.regions.map((region) => [region.id, region]));
-  const isInside = (candidateRegionId: string | null, rootId: string): boolean => {
-    let current = candidateRegionId;
-    const visited = new Set<string>();
-    while (current && !visited.has(current)) {
-      if (current === rootId) return true;
-      visited.add(current);
-      current = regionsById.get(current)?.parentId ?? null;
+  const layouts = new Map<string, LocalLayoutSnapshot>(doc.regions.map(r => [r.id, {
+    version: 1 as const,
+    nodes: Object.create(null),
+    regions: Object.create(null),
+    transitions: Object.create(null),
+  }]));
+  // Visit actual ancestors only. The previous nested scans searched the entire
+  // node list twice per edge per region on each pointer move.
+  const chains = new Map<string | null, RegionNode[]>([[null, []]]);
+  function chain(id: string | null): RegionNode[] {
+    const cached = chains.get(id);
+    if (cached) return cached;
+    const result: RegionNode[] = [];
+    const seen = new Set<string>();
+    let next = id;
+    while (next && !seen.has(next)) {
+      seen.add(next);
+      const parent = regionsById.get(next);
+      if (!parent) break;
+      result.push(parent);
+      next = parent.parentId;
     }
-    return false;
-  };
-  return {
-    ...doc,
-    regions: doc.regions.map((region) => {
-      const nodes = Object.fromEntries(doc.nodes.filter((node) => isInside(node.regionId, region.id)).map((node) => [
-        node.id,
-        { x: node.x - region.x, y: node.y - region.y, width: node.width, height: node.height },
-      ]));
-      const nestedRegions = Object.fromEntries(doc.regions.filter((child) => child.id !== region.id && isInside(child.parentId, region.id)).map((child) => [
-        child.id,
-        { x: child.x - region.x, y: child.y - region.y, width: child.width, height: child.height },
-      ]));
-      const transitions = Object.fromEntries(doc.edges.filter((edge) => {
-        const source = doc.nodes.find((node) => node.id === edge.source);
-        const target = doc.nodes.find((node) => node.id === edge.target);
-        return Boolean(source && target && isInside(source.regionId, region.id) && isInside(target.regionId, region.id));
-      }).map((edge) => [edge.id, edge.waypoints.map((point) => ({ x: point.x - region.x, y: point.y - region.y }))]));
-      return { ...region, submachineId: region.submachineId ?? region.id, localLayout: { version: 1 as const, nodes, regions: nestedRegions, transitions } };
-    }),
-  };
+    chains.set(id, result);
+    return result;
+  }
+  function relative(box: StateNode | RegionNode, owner: RegionNode) {
+    return { x: box.x - owner.x, y: box.y - owner.y, width: box.width, height: box.height };
+  }
+  for (const region of doc.regions) {
+    for (const owner of chain(region.parentId)) layouts.get(owner.id)!.regions[region.id] = relative(region, owner);
+  }
+  const owners = new Map(doc.nodes.map(node => [node.id, chain(node.regionId)]));
+  for (const node of doc.nodes) {
+    for (const owner of owners.get(node.id)!) layouts.get(owner.id)!.nodes[node.id] = relative(node, owner);
+  }
+  for (const edge of doc.edges) {
+    const source = owners.get(edge.source) ?? [];
+    const target = owners.get(edge.target) ?? [];
+    for (let i = 1; i <= Math.min(source.length, target.length); i++) {
+      const owner = source[source.length - i];
+      if (owner !== target[target.length - i]) break;
+      layouts.get(owner.id)!.transitions[edge.id] = edge.waypoints.map(p => ({ x: p.x - owner.x, y: p.y - owner.y }));
+    }
+  }
+  return { ...doc, regions: doc.regions.map(r => ({ ...r, submachineId: r.submachineId ?? r.id, localLayout: layouts.get(r.id)! })) };
 }

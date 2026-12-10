@@ -1,5 +1,5 @@
 /** SVG rendering of a VisibleGraph. Stateless: all behaviour comes in through `handlers`. */
-import type { MouseEvent, PointerEvent, Ref } from 'react';
+import { useMemo, type MouseEvent, type PointerEvent, type Ref } from 'react';
 import type { Point, VisibleEdge, VisibleGraph, VisibleNode, VisibleRegion } from '../types/graph';
 import { boxCenter, drawEdges, polylineMidpoint, polylinePath, type Viewport } from './geometry';
 import type { Mode, Selection } from './useDiagramInteraction';
@@ -67,7 +67,7 @@ export function DiagramCanvas({
   handlers,
   svgRef,
 }: DiagramCanvasProps) {
-  const edges = drawEdges(graph);
+  const edges = useMemo(() => drawEdges(graph), [graph]);
   const markerDefinitions = new Map<string, { id: string; size: number; selected: boolean }>();
   for (const { edge } of edges) {
     const selected = edge.id === (selection?.type === 'edge' ? selection.id : null);
@@ -91,6 +91,10 @@ export function DiagramCanvas({
   const renderNode = (node: VisibleNode) => {
     const center = boxCenter(node);
     const label = node.label ?? node.id;
+    const scale = node.coordinateTransform?.scale ?? 1;
+    // Long names stay within the proxy. Hovering the existing title shows the full ID.
+    const labelSize = Math.min(13 * scale, (node.width - 10 * scale) /
+      Math.max(1, Array.from(label).reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 1 : 0.57), 0)));
     return (
       <g
         key={node.id}
@@ -114,18 +118,18 @@ export function DiagramCanvas({
         <title>{node.external ? `${label} [${node.external.originalExternalStateId}] · ${node.external.direction} · ${node.external.originalTransitionId} → internal endpoint ${node.external.internalEndpointId}` : `${label} (${Math.round(node.x)}, ${Math.round(node.y)})`}</title>
         {node.kind === 'boundary-proxy' ? null : node.kind === 'collapsed-region' || node.kind === 'compact-region' ? (
           <>
-            <rect className="submachine-proxy" x={node.x} y={node.y} width={node.width} height={node.height} rx={8 * (node.coordinateTransform?.scale ?? 1)} strokeWidth={3 * (node.coordinateTransform?.scale ?? 1)} />
+            <rect className="submachine-proxy" strokeDasharray={node.kind === 'compact-region' ? `${3 * (node.coordinateTransform?.scale ?? 1)} ${2 * (node.coordinateTransform?.scale ?? 1)}` : undefined} x={node.x} y={node.y} width={node.width} height={node.height} rx={8 * (node.coordinateTransform?.scale ?? 1)} strokeWidth={3 * (node.coordinateTransform?.scale ?? 1)} />
             {node.kind === 'collapsed-region' && <text className="expand-icon" x={center.x - node.width / 2 + 12 * (node.coordinateTransform?.scale ?? 1)} y={center.y - 12 * (node.coordinateTransform?.scale ?? 1)} fontSize={16 * (node.coordinateTransform?.scale ?? 1)}>
               ⊕
             </text>}
-            <text x={center.x} y={node.kind === 'compact-region' ? node.y - 7 * (node.coordinateTransform?.scale ?? 1) : center.y + 5 * (node.coordinateTransform?.scale ?? 1)} fontSize={13 * (node.coordinateTransform?.scale ?? 1)}>
+            <text x={center.x} y={node.kind === 'compact-region' ? node.y - 10 * (node.coordinateTransform?.scale ?? 1) : center.y + 5 * (node.coordinateTransform?.scale ?? 1)} fontSize={labelSize}>
               {label}
             </text>
           </>
         ) : (
           <>
             <rect className={node.kind === 'external-placeholder' ? 'placeholder-box' : undefined} x={node.x} y={node.y} width={node.width} height={node.height} rx={8 * (node.coordinateTransform?.scale ?? 1)} strokeWidth={(selection?.type === 'node' && selection.id === node.id || pendingSource === node.id ? 3 : 1.5) * (node.coordinateTransform?.scale ?? 1)} />
-            <text x={center.x} y={center.y} fontSize={13 * (node.coordinateTransform?.scale ?? 1)}>
+            <text x={center.x} y={center.y} fontSize={labelSize}>
               {label}
             </text>
           </>
@@ -138,6 +142,7 @@ export function DiagramCanvas({
     <svg
       ref={svgRef}
       className={`diagram-canvas mode-${mode}`}
+      aria-label="狀態機畫布"
       tabIndex={0}
       onPointerDown={handlers.onBackgroundPointerDown}
       onContextMenu={handlers.onBackgroundContextMenu}
@@ -154,11 +159,10 @@ export function DiagramCanvas({
             className={classes(
               'region',
               region.displayMode,
-              region.displayMode === 'faded' && 'faded',
-              region.displayMode === 'hidden' && 'hidden',
               selection?.type === 'region' && selection.id === region.id && 'selected',
             )}
             data-region-id={region.id}
+            data-nested={Boolean(region.parentId)}
             style={{ opacity: region.opacity ?? 1 }}
           >
             {region.displayMode !== 'compact' && (

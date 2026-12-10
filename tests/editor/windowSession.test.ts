@@ -63,3 +63,35 @@ it('round-trips an active view and deep zoom without resetting the viewport', ()
   persistWindowView(storage, 'doc', 'original-window', view);
   expect(readWindowBootstrap('?smdDoc=doc&smdView=original-window', storage).view).toEqual(view);
 });
+
+it('imports the parallel D&E navigation format and preserves moved labels and bends', () => {
+  const legacy = sampleDoc();
+  const stored = {
+    ...legacy,
+    edges: legacy.edges.map(edge => ({ ...edge, labelOffset: { x: 345, y: 79 } })),
+    regions: legacy.regions.map(r => ({ ...r, localLayout: {
+      version: 1, nodes: {}, regions: {}, edgeWaypoints: { inner: [{ x: 190, y: 50 }] },
+    } })),
+    navigation: { version: 1, activeWindowId: 'nested', windows: {
+      nested: { focusRegionId: 'work', viewport: { x: 20, y: -45, scale: 3.5 },
+        modeOverrides: { work: 'compact' }, hierarchyDepth: 2, showExternalConnections: false },
+    } },
+  };
+  const doc = loadSavedDocument(stored);
+  expect(doc.presentation?.activeViewId).toBe('nested');
+  expect(doc.presentation?.views.nested).toMatchObject({ focusedSubmachineId: 'work', hierarchyDepth: 2,
+    displayOverrides: { work: 'compact' }, showExternalConnections: false, viewport: { x: 20, y: -45, scale: 3.5 } });
+  expect(doc.edges[0].labelPosition).toEqual({ x: 345, y: 79 });
+  expect(doc.regions[0].localLayout?.transitions.inner).toEqual([{ x: 190, y: 50 }]);
+  expect(loadSavedDocument(exportDocument(doc))).toEqual(doc);
+});
+
+it('does not let a stale override from a hierarchical diagram poison a flat saved file', () => {
+  const storage = new MemoryStorage();
+  persistSharedDocument(storage, 'flat', { ...sampleDoc(), regions: [], nodes: sampleDoc().nodes.map(n => ({ ...n, regionId: null })) });
+  persistWindowView(storage, 'flat', 'a', { viewport: { x: 5, y: 6, scale: 2 }, hierarchyDepth: 1,
+    showExternalConnections: true, displayOverrides: { work: 'hidden' } });
+  const recovered = readWindowBootstrap('?smdDoc=flat&smdView=a', storage);
+  expect(recovered.hasSavedView).toBe(false);
+  expect(recovered.view.displayOverrides).toEqual({});
+});
