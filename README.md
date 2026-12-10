@@ -8,12 +8,13 @@ Groups D&E Combined Task 2 extends the imported state machine editor with hierar
 - D&E import commit: `64e8734c73a9e3fdc5bed9439ee1468bce18c18c`. The upstream GROUP M commit hash cannot be recovered from the flattened export in this repository.
 - The original Sugiyama layout, metrics, parser boundary, editor, and authorship information are retained from the starting project. Groups D&E changes live in this new repository.
 - No `LICENSE`/`NOTICE` file was present in the imported tree. No new license is asserted here; confirm the source repository's terms before redistributing outside the course project.
+- D&E 的訂單範例來自 `acaeb68`，已收錄為 `fixtures/order-processing-3-level.json`，並支援匯入該分支的存檔。
 
 ## 快速開始
 
-這是以 D&E 的 `main` 提交 `a4b1b9299fa406b2d6910e7cf5300309351f5265` 為基礎的本機改版。保留原本的 React、TypeScript、SVG、Sugiyama 排版與評估模組。未合併分支 `acaeb68` 的訂單範例已收錄為 `fixtures/order-processing-3-level.json`，該分支的存檔可匯入。本版未直接合併另一套編輯器，也沒有更動任何團隊事件。
+**直接開啟，不需安裝**　點選 [SMD-Editor.html](./SMD-Editor.html)，在 GitHub 的檔案頁按右上角的「Download raw file」下載，再雙擊下載的 HTML 檔，建議使用桌面版 Chrome。若下載整份 ZIP，請先解壓縮，再雙擊根目錄的同名檔案。
 
-**立即試用**　用桌面版 Chrome 開啟隨附的 `SMD-Editor.html`。不需要安裝套件或連線。使用獨立視窗時，請允許瀏覽器開啟彈出式視窗並使用本機儲存。若瀏覽器限制本機檔案共享，請改用下方開發伺服器。請用「儲存 JSON」保留正式檔案。
+單檔版已內嵌程式、樣式和示範資料，可離線操作。請用「儲存 JSON」保留編輯結果。多視窗功能需要瀏覽器允許彈出式視窗和本機儲存。若瀏覽器限制本機檔案共享，請改用下方開發伺服器。
 
 **從原始碼啟動**　在解壓後含有 `package.json` 的目錄執行。建議使用 Node.js 22 或 24 與 npm，完整測試需 Node.js 20 以上。
 
@@ -22,7 +23,7 @@ npm ci
 npm run dev
 ```
 
-開啟 Vite 顯示的網址。執行 `npm run build` 產生網站版，執行 `npm run build:offline` 另產生 `dist/SMD-Editor.html`。網站版請由 HTTP 伺服器提供。直接雙擊時請選擇單檔版。
+開啟 Vite 顯示的網址。執行 `npm run build` 產生網站版，執行 `npm run build:offline` 另產生 `dist/SMD-Editor.html`。網站版請由 HTTP 伺服器提供。更新單檔版時，請將建置後的 `dist/SMD-Editor.html` 複製到專案根目錄，再用瀏覽器直接開啟驗證。
 
 ![三層訂單範例與階層導覽](docs/images/workspace.png)
 
@@ -82,7 +83,7 @@ npm run test:e2e
 
 若已安裝 Python 3.10 以上，也可以用 `python scripts/run_checks.py` 依序執行四項檢查。Windows 會優先選用已安裝的 Chrome，其次是 Edge。其他平台先執行 `npx playwright install chromium`。可用環境變數 `PLAYWRIGHT_CHANNEL` 指定瀏覽器，例如 PowerShell 的 `$env:PLAYWRIGHT_CHANNEL = 'chrome'`。測試程式在本機獨占連接埠 4187，並會在結束時關閉 Vite。
 
-本機驗證紀錄、操作截圖、效能量測與範圍限制收錄於 [驗收對照表](docs/acceptance-matrix.md)。這份交付未推送到遠端，亦不代表其他組員已完成人工審核或正式發布。
+本機驗證紀錄、操作截圖、效能量測與範圍限制收錄於 [驗收對照表](docs/acceptance-matrix.md)。自動化測試結果不代表團隊已完成人工審核或正式發布。
 
 ## Existing project credit
 
